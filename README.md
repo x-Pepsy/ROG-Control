@@ -70,6 +70,21 @@ requests, power-source changes, resume from suspend and boot retries are handled
 one at a time, so no request can observe or overwrite a half-applied state.
 Every client gets its own thread with size and time limits.
 
+### New interface (in progress)
+
+`gui/` is a rewrite of the interface on [gpui-kit](https://github.com/longbridge/gpui-kit),
+rendered on the GPU through Vulkan. Only the Home page is ready, so `install.sh` still
+installs the egui one from `legacy/`. To try it next to the installed daemon:
+
+```bash
+sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev \
+    libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
+cargo run --release -p rog-control-gui
+```
+
+It needs Rust 1.100 and a Vulkan driver. Its tests draw the real window without a
+screen against a fake daemon; set `ROG_SCREENSHOTS` to a folder to keep the images.
+
 ## Installation
 
 Requirements: Rust (stable), `systemd`, an X11/Wayland desktop environment.
@@ -232,5 +247,6 @@ sudo systemctl daemon-reload
 
 ## Credits
 
+- [gpui-kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), used by the new interface.
 - **Archivo Black** font, SIL Open Font License 1.1 (`assets/OFL.txt`).
 - Aura packet layout documented by the [asusctl](https://gitlab.com/asus-linux/asusctl) project (MPL-2.0).

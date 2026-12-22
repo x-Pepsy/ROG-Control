@@ -14,9 +14,11 @@ fi
 
 echo "==> Compilazione release"
 cargo build --release --locked
+# L'interfaccia nuova (gui/) non è ancora completa: si installa la precedente.
+cargo build --release --locked --manifest-path legacy/Cargo.toml
 
 echo "==> Installazione binari in /usr/local/bin"
-$SUDO install -Dm755 target/release/rog-control /usr/local/bin/rog-control
+$SUDO install -Dm755 legacy/target/release/rog-control /usr/local/bin/rog-control
 $SUDO install -Dm755 target/release/rog-control-daemon /usr/local/bin/rog-control-daemon
 
 echo "==> Gruppo $GROUP"

@@ -32,7 +32,7 @@ fn main() -> eframe::Result {
             .with_min_inner_size([920.0, 620.0])
             .with_title("ROG Control")
             .with_icon(egui::IconData {
-                rgba: include_bytes!("../assets/icon_256.rgba").to_vec(),
+                rgba: include_bytes!("../../assets/icon_256.rgba").to_vec(),
                 width: 256,
                 height: 256,
             }),
@@ -2877,7 +2877,7 @@ fn configure_style(ctx: &egui::Context) {
     fonts.font_data.insert(
         "archivo_black".to_owned(),
         std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-            "../assets/ArchivoBlack-Regular.ttf"
+            "../../assets/ArchivoBlack-Regular.ttf"
         ))),
     );
     fonts.families.insert(

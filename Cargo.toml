@@ -1,19 +1,22 @@
+[workspace]
+members = ["gui"]
+# Le dipendenze delle due interfacce sono incompatibili tra loro.
+exclude = ["legacy"]
+# Senza opzioni cargo lavora solo sul demone, che resta senza dipendenze grafiche.
+default-members = ["."]
+resolver = "2"
+
 [package]
 name = "rog-control"
 version = "0.1.0"
 edition = "2021"
-description = "GUI + daemon per il controllo hardware dei laptop ASUS ROG"
+description = "Demone per il controllo hardware dei computer ASUS"
 license = "MIT"
 
 [dependencies]
-eframe = "0.37"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libc = "0.2"
-
-[[bin]]
-name = "rog-control"
-path = "src/main.rs"
 
 [[bin]]
 name = "rog-control-daemon"
