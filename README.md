@@ -94,6 +94,24 @@ Start the GUI manually:
 rog-control
 ```
 
+## Modes
+
+| Operating mode | Effect |
+|---|---|
+| Windows | the system decides: the daemon does not impose a profile |
+| Silent / Performance / Turbo | holds the quiet / balanced / performance profile |
+| Manual | performance profile plus your curves and limits, separate for AC and battery |
+
+| GPU mode | Effect |
+|---|---|
+| Ultimate | display driven by the dGPU (reboot) |
+| Standard | hybrid; the dGPU power policy is left to the system |
+| Optimized | hybrid; the daemon lets the dGPU power off whenever it is idle |
+| Eco | dGPU disabled (reboot) |
+
+After switching from Optimized to Standard the previous power policy comes back at the
+next boot.
+
 ## Security
 
 - The daemon runs as root but does not accept arbitrary paths: every command is
@@ -154,8 +172,8 @@ firmware control. Saved values are applied again:
 
 If another program changes the ACPI profile (Fn key, desktop power menu), that
 choice is adopted as the active mode and manual limits are released. Changes made
-within 10 seconds of a power-source change or a resume are considered automatic
-and are reverted.
+within 10 seconds of a power-source change or a resume, or within 30 seconds of the
+daemon starting, are considered automatic and are reverted.
 
 Display and keyboard brightness are not stored: `systemd-backlight` already
 restores them and also knows about changes made with the Fn keys.

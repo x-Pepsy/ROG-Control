@@ -29,6 +29,9 @@ use power::Level;
 /// altri è quasi sempre opera di power-profiles-daemon o simili, non
 /// dell'utente: in questa finestra si ripristina la modalità scelta.
 const GRACE: Duration = Duration::from_secs(10);
+/// Finestra analoga all'avvio, quando gli altri servizi ripristinano i propri
+/// valori.
+const STARTUP_GRACE: Duration = Duration::from_secs(30);
 /// Ogni quanto verificare che il driver NVIDIA non sia stato ricaricato.
 const NVIDIA_CHECK: Duration = Duration::from_secs(60);
 /// Scarto minimo tra i due orologi per riconoscere una sospensione.
@@ -125,10 +128,14 @@ pub struct Hardware {
     fans_applied: bool,
 }
 
+const MODES: [&str; 5] = ["windows", "silent", "performance", "turbo", "manual"];
+
+/// Profilo imposto da una modalità. "windows" non ne impone nessuno: decide il
+/// sistema, e un cambio fatto altrove non viene né annullato né adottato.
 fn level_for_mode(mode: &str) -> Option<Level> {
     match mode {
         "silent" => Some(Level::Quiet),
-        "windows" | "performance" => Some(Level::Balanced),
+        "performance" => Some(Level::Balanced),
         "turbo" | "manual" => Some(Level::Performance),
         _ => None,
     }
@@ -165,7 +172,7 @@ impl Hardware {
             expected_profile: power::current_profile(&sys),
             config,
             aura,
-            grace_until: None,
+            grace_until: Some(clock.now + STARTUP_GRACE),
             suspended: clock.suspended,
             ppt_applied: false,
             nv_applied: false,
@@ -276,6 +283,9 @@ impl Hardware {
         if let Some(on) = cfg.boot_sound {
             report.add("suono di avvio", attrs::BOOT_SOUND.write(sys, u8::from(on)));
         }
+        if cfg.gpu_mode.as_deref() == Some("optimized") {
+            report.add("risparmio dGPU", nvidia::allow_sleep(sys));
+        }
         report
     }
 
@@ -289,7 +299,7 @@ impl Hardware {
         self.ac = ac;
 
         if resumed || source_changed {
-            self.grace_until = Some(clock.now + GRACE);
+            self.grace_until = self.grace_until.max(Some(clock.now + GRACE));
         }
         if resumed {
             eprintln!("risveglio dalla sospensione: riapplico le impostazioni");
@@ -335,7 +345,12 @@ impl Hardware {
         let Some(level) = current.and_then(Level::from_name) else {
             return;
         };
-        if self.config.operating_mode.is_none() && !self.config.manual_enabled {
+        let pinned = self
+            .config
+            .operating_mode
+            .as_deref()
+            .and_then(level_for_mode);
+        if pinned.is_none() && !self.config.manual_enabled {
             return;
         }
         let mode = mode_for_level(level);
@@ -413,10 +428,17 @@ impl Hardware {
     }
 
     pub fn set_operating_mode(&mut self, mode: &str) -> HwResult<()> {
-        let level = level_for_mode(mode)
-            .ok_or_else(|| HwError::invalid(format!("modalità operativa non valida: {mode}")))?;
+        if !MODES.contains(&mode) {
+            return Err(HwError::invalid(format!(
+                "modalità operativa non valida: {mode}"
+            )));
+        }
         if power::profile(&self.sys).choices.is_empty() {
-            return Err(HwError::unsupported(format!("modalità {level:?}")));
+            return Err(HwError::unsupported("profilo energetico"));
+        }
+        if mode == "windows" && self.desired().level.is_some() {
+            // Si riparte dal profilo bilanciato, poi il sistema è libero.
+            power::write_level(&self.sys, Level::Balanced)?;
         }
         self.change_power(|cfg| {
             cfg.manual_enabled = mode == "manual";
@@ -547,6 +569,9 @@ impl Hardware {
         // Una sessione aperta terrebbe in uso la dGPU da spegnere.
         self.nvidia.release();
         gpu::set_mode(&self.sys, mode)?;
+        if mode == "optimized" {
+            nvidia::allow_sleep(&self.sys)?;
+        }
         self.config.gpu_mode = Some(mode.to_string());
         self.save()
     }
@@ -614,7 +639,9 @@ impl Hardware {
         let level = Level::from_name(&profile.current);
         match self.config.operating_mode.as_deref() {
             // La scelta dell'utente vale finché l'hardware la rispecchia.
-            Some(mode) if level.is_none() || level_for_mode(mode) == level => mode.to_string(),
+            Some(mode) if level_for_mode(mode).is_none_or(|l| level.is_none_or(|c| c == l)) => {
+                mode.to_string()
+            }
             _ => level.map_or("windows", mode_for_level).to_string(),
         }
     }

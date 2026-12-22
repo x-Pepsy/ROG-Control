@@ -2059,6 +2059,32 @@ impl App {
         }
     }
 
+    /// I cursori mai toccati restano al minimo: vale come "automatico", non
+    /// come richiesta di limitare la CPU al minimo.
+    fn chosen_ppt(&self) -> Option<PptLimits> {
+        let state = self.state.as_ref()?;
+        let l = &state.limits;
+        let p = self.ppt_draft();
+        let untouched = [
+            (p.spl, l.ppt_spl),
+            (p.sppt, l.ppt_sppt),
+            (p.fppt, l.ppt_fppt),
+        ]
+        .iter()
+        .all(|(value, range)| i32::from(*value) == range.min);
+        (l.ppt_supported && (state.ppt.custom.is_some() || !untouched)).then_some(p)
+    }
+
+    fn chosen_nv(&self) -> Option<NvLimits> {
+        let state = self.state.as_ref()?;
+        let l = &state.limits;
+        let n = self.nv_draft();
+        let untouched = i32::from(n.temp_target) == l.gpu_temp.min
+            && i32::from(n.dynamic_boost) == l.gpu_boost.min;
+        (state.gpu.nv_limits_supported && (state.gpu.nv_custom.is_some() || !untouched))
+            .then_some(n)
+    }
+
     fn manual_curves(&self) -> Vec<FanCurve> {
         let fans = self.state.iter().flat_map(|s| &s.fans);
         fans.zip(&self.fans)
@@ -2081,14 +2107,13 @@ impl App {
                 return;
             }
         }
-        let supported = |f: fn(&State) -> bool| self.state.as_ref().is_some_and(f);
         self.send_notify(
             Command::SaveManualProfile {
                 source: source.to_string(),
                 profile: ManualProfile {
                     fans: self.manual_curves(),
-                    ppt: supported(|s| s.limits.ppt_supported).then(|| self.ppt_draft()),
-                    nv: supported(|s| s.gpu.nv_limits_supported).then(|| self.nv_draft()),
+                    ppt: self.chosen_ppt(),
+                    nv: self.chosen_nv(),
                 },
             },
             if source == "ac" {

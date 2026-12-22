@@ -80,6 +80,25 @@ pub fn power(sys: &Sys) -> Power {
     }
 }
 
+/// Permette al kernel di sospendere la dGPU quando nessuno la usa. Vale per
+/// tutte le funzioni della scheda (audio, USB): ne basta una sempre accesa per
+/// tenere alimentato il resto. Non fa nulla se la dGPU è disattivata.
+pub fn allow_sleep(sys: &Sys) -> HwResult<()> {
+    let Some(gpu) = pci_device(sys).map(|p| file_name(&p)) else {
+        return Ok(());
+    };
+    let slot = gpu.rsplit_once('.').map_or(gpu.as_str(), |(slot, _)| slot);
+    for dev in sys.list(PCI) {
+        let same_card = file_name(&dev)
+            .rsplit_once('.')
+            .is_some_and(|(s, _)| s == slot);
+        if same_card {
+            sys.set(dev.join("power/control"), "auto")?;
+        }
+    }
+    Ok(())
+}
+
 fn hw_error(what: &str, e: NvError) -> HwError {
     if e.is_unsupported() {
         HwError::unsupported(format!("{what}: {e}"))
@@ -347,5 +366,19 @@ mod tests {
             .unwrap_err()
             .is_unsupported());
         assert_eq!(driver(|d| d.inits), 0);
+    }
+
+    #[test]
+    fn allow_sleep_covers_the_whole_card_only() {
+        let r = gpu("active", "on");
+        r.put(&format!("{PCI}/0000:01:00.1/power/control"), "on")
+            .put(&format!("{PCI}/0000:02:00.0/power/control"), "on");
+        let sys = Sys::new(r.path());
+        allow_sleep(&sys).unwrap();
+        let control = |dev: &str| r.get(&format!("{PCI}/{dev}/power/control"));
+        assert_eq!(control("0000:01:00.0"), "auto");
+        assert_eq!(control("0000:01:00.1"), "auto");
+        assert_eq!(control("0000:02:00.0"), "on");
+        assert_eq!(power(&sys), Power::Lazy);
     }
 }

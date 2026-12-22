@@ -245,7 +245,7 @@ fn external_profile_change_is_adopted() {
     hw.save_manual_profile("ac", manual()).unwrap();
     hw.set_operating_mode("manual").unwrap();
     r.put(PROFILE, "quiet"); // Fn+F5
-    let domains = hw.tick(clock(2, 0));
+    let domains = hw.tick(clock(40, 0));
     hw.restore(&domains);
     assert!(!hw.config.manual_enabled);
     assert_eq!(hw.config.operating_mode.as_deref(), Some("silent"));
@@ -263,16 +263,16 @@ fn automatic_profile_change_after_unplugging_is_reverted() {
     let mut hw = boot(&r);
     hw.set_operating_mode("turbo").unwrap();
     r.put(&format!("{AC}/online"), "0");
-    let d = hw.tick(clock(2, 0));
+    let d = hw.tick(clock(100, 0));
     hw.restore(&d);
     r.put(PROFILE, "balanced"); // power-profiles-daemon
-    let d = hw.tick(clock(4, 0));
+    let d = hw.tick(clock(104, 0));
     hw.restore(&d);
     assert_eq!(r.get(PROFILE), "performance");
     assert_eq!(hw.config.operating_mode.as_deref(), Some("turbo"));
 
     r.put(PROFILE, "balanced"); // più tardi è una scelta dell'utente
-    let d = hw.tick(clock(60, 0));
+    let d = hw.tick(clock(160, 0));
     hw.restore(&d);
     assert_eq!(hw.config.operating_mode.as_deref(), Some("windows"));
 }
@@ -599,4 +599,70 @@ fn eco_mode_closes_the_nvidia_session_first() {
     assert_eq!(driver(|d| d.open), 0);
     // Finché è spenta non si ritenta all'infinito.
     assert_eq!(hw.restore(&[Domain::GpuClocks]), []);
+}
+
+#[test]
+fn windows_mode_leaves_the_profile_to_the_system() {
+    let r = laptop();
+    let mut hw = boot(&r);
+    hw.set_fan_curve(1, curve(1), true).unwrap();
+    hw.set_operating_mode("turbo").unwrap();
+    hw.set_operating_mode("windows").unwrap();
+    assert_eq!(r.get(PROFILE), "balanced");
+
+    r.put(PROFILE, "quiet"); // power-profiles-daemon
+    r.put(&format!("{CURVE}/pwm1_enable"), "2"); // il driver ha perso la curva
+    let domains = hw.tick(clock(30, 0));
+    assert_eq!(hw.restore(&domains), []);
+    assert_eq!(r.get(PROFILE), "quiet");
+    assert!(enabled(&r, 1), "le curve dell'utente restano");
+    assert_eq!(hw.state().operating_mode, "windows");
+    assert_eq!(hw.tick(clock(32, 0)), []);
+
+    let mut hw = boot(&r);
+    assert_eq!(
+        (r.get(PROFILE), hw.state().operating_mode),
+        ("quiet".into(), "windows".into())
+    );
+}
+
+#[test]
+fn performance_mode_holds_the_balanced_profile() {
+    let r = laptop();
+    let mut hw = boot(&r);
+    hw.set_operating_mode("performance").unwrap();
+    r.put(PROFILE, "quiet"); // il firmware parte con un altro profilo
+    let mut hw = boot(&r);
+    assert_eq!(r.get(PROFILE), "balanced");
+    assert_eq!(hw.state().operating_mode, "performance");
+}
+
+#[test]
+fn optimized_gpu_mode_lets_the_dgpu_sleep() {
+    let r = laptop();
+    r.put(&format!("{NVIDIA}/vendor"), "0x10de")
+        .put(&format!("{NVIDIA}/class"), "0x030000")
+        .put(&format!("{NVIDIA}/power/control"), "on");
+    let control = || r.get(&format!("{NVIDIA}/power/control"));
+    let mut hw = boot(&r);
+    hw.set_gpu_mode("standard").unwrap();
+    assert_eq!(control(), "on");
+    hw.set_gpu_mode("optimized").unwrap();
+    assert_eq!(control(), "auto");
+    r.put(&format!("{NVIDIA}/power/control"), "on"); // riavvio
+    let mut hw = boot(&r);
+    assert_eq!(control(), "auto");
+    assert_eq!(hw.state().gpu.mode, "optimized");
+}
+
+#[test]
+fn services_starting_after_the_daemon_do_not_change_the_mode() {
+    let r = laptop();
+    boot(&r).set_operating_mode("turbo").unwrap();
+    let mut hw = boot(&r);
+    r.put(PROFILE, "balanced"); // power-profiles-daemon si avvia dopo
+    let domains = hw.tick(clock(12, 0));
+    hw.restore(&domains);
+    assert_eq!(r.get(PROFILE), "performance");
+    assert_eq!(hw.config.operating_mode.as_deref(), Some("turbo"));
 }
