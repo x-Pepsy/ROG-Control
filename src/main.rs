@@ -475,10 +475,8 @@ impl App {
         self.aura_speed = state.aura.speed;
         self.aura_dir = state.aura.direction;
         self.kbd_brightness = state.keyboard.brightness;
-        for i in 0..2 {
-            if let Some(fan) = state.fans.get(i) {
-                self.fans[i] = FanDraft::from_points(&fan.points);
-            }
+        for (draft, fan) in self.fans.iter_mut().zip(&state.fans) {
+            *draft = FanDraft::from_points(&fan.points);
         }
         self.charge_limit = state.battery.charge_limit;
         self.ppt_spl = state.ppt.spl.max(state.limits.ppt_spl.min as u8);
@@ -520,11 +518,15 @@ impl App {
         }
     }
 
-    fn send(&mut self, command: Command) {
+    /// Invia un comando e restituisce `true` solo se il demone lo ha eseguito.
+    /// In caso di errore mostra già il messaggio.
+    #[must_use = "mostra un messaggio di successo solo se il comando è riuscito"]
+    fn send(&mut self, command: Command) -> bool {
         match rpc(command) {
             Ok(state) => {
                 self.state = Some(state);
                 self.error = None;
+                true
             }
             Err(e) => {
                 self.toast = Some(Toast {
@@ -536,7 +538,15 @@ impl App {
                 if self.state.is_none() {
                     self.error = Some(e);
                 }
+                false
             }
+        }
+    }
+
+    /// Come `send`, con un messaggio mostrato solo in caso di successo.
+    fn send_notify(&mut self, command: Command, success: impl Into<String>) {
+        if self.send(command) {
+            self.notify(success);
         }
     }
 
@@ -824,8 +834,7 @@ impl App {
                             self.confirm = None;
                             match action {
                                 ConfirmAction::GpuMode(mode) => {
-                                    self.send(Command::SetGpuMode { mode });
-                                    self.notify("Modalità GPU salvata: riavvia se richiesto");
+                                    self.send_notify(Command::SetGpuMode { mode }, "Modalità GPU salvata: riavvia se richiesto");
                                 }
                             }
                         }
@@ -953,10 +962,12 @@ impl App {
                     )
                     .clicked()
                     {
-                        self.send(Command::SetOperatingMode {
-                            mode: key.to_string(),
-                        });
-                        self.notify(format!("Modalità: {}", mode_title(key)));
+                        self.send_notify(
+                            Command::SetOperatingMode {
+                                mode: key.to_string(),
+                            },
+                            format!("Modalità: {}", mode_title(key)),
+                        );
                     }
                 }
             });
@@ -1057,15 +1068,8 @@ impl App {
                     ui.horizontal(|ui| {
                         chip(
                             ui,
-                            &format!(
-                                "MUX {}",
-                                if state.gpu.mux_mode == 0 {
-                                    "ULTIMATE"
-                                } else {
-                                    "HYBRID"
-                                }
-                            ),
-                            if state.gpu.mux_mode == 0 {
+                            mux_label(state.gpu.mux_mode),
+                            if state.gpu.mux_mode == Some(0) {
                                 ACCENT
                             } else {
                                 GREEN
@@ -1269,7 +1273,7 @@ impl App {
                         .trailing_fill(true),
                 );
                 if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                    self.send(Command::SetKbdBrightness {
+                    let _ = self.send(Command::SetKbdBrightness {
                         value: self.kbd_brightness,
                     });
                 }
@@ -1309,7 +1313,7 @@ impl App {
                 });
                 if let Some(v) = clicked {
                     self.kbd_brightness = v;
-                    self.send(Command::SetKbdBrightness { value: v });
+                    let _ = self.send(Command::SetKbdBrightness { value: v });
                 }
             });
 
@@ -1502,18 +1506,20 @@ impl App {
                     let c2 = self.aura_c2;
                     let speed = self.aura_speed;
                     let dir = self.aura_dir;
-                    self.send(Command::SetAura {
-                        mode,
-                        colour1: c1,
-                        colour2: c2,
-                        speed,
-                        direction: dir,
-                    });
-                    self.notify("Effetto Aura applicato");
+                    self.send_notify(
+                        Command::SetAura {
+                            mode,
+                            colour1: c1,
+                            colour2: c2,
+                            speed,
+                            direction: dir,
+                        },
+                        "Effetto Aura applicato",
+                    );
                 }
                 if secondary_button(ui, "Spegni LED").clicked() {
                     self.kbd_brightness = 0;
-                    self.send(Command::SetKbdBrightness { value: 0 });
+                    let _ = self.send(Command::SetKbdBrightness { value: 0 });
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.label(
@@ -1657,12 +1663,11 @@ impl App {
                             match self.fans[idx].validate() {
                                 Ok(()) => {
                                     let points = self.fans[idx].points();
-                                    self.send(Command::SetFanCurve {
+                                    self.send_notify(Command::SetFanCurve {
                                         fan: fan.fan,
                                         points,
                                         enabled: true,
-                                    });
-                                    self.notify(format!("Curva {} applicata", fan.label));
+                                    }, format!("Curva {} applicata", fan.label));
                                 }
                                 Err(e) => {
                                     self.toast =
@@ -1672,12 +1677,11 @@ impl App {
                         }
                         if secondary_button(ui, "Auto BIOS").clicked() {
                             let points = self.fans[idx].points();
-                            self.send(Command::SetFanCurve {
+                            self.send_notify(Command::SetFanCurve {
                                 fan: fan.fan,
                                 points,
                                 enabled: false,
-                            });
-                            self.notify(format!("{} in modalità automatica", fan.label));
+                            }, format!("{} in modalità automatica", fan.label));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if icon_button(ui, Icon::Refresh).clicked() {
@@ -1770,23 +1774,27 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if primary_button(ui, "Applica limiti").clicked() {
-                        self.send(Command::SetPpt {
-                            spl: self.ppt_spl,
-                            sppt: self.ppt_sppt,
-                            fppt: self.ppt_fppt,
-                        });
-                        self.notify("Limiti CPU applicati");
+                        self.send_notify(
+                            Command::SetPpt {
+                                spl: self.ppt_spl,
+                                sppt: self.ppt_sppt,
+                                fppt: self.ppt_fppt,
+                            },
+                            "Limiti CPU applicati",
+                        );
                     }
                     if secondary_button(ui, "Ripristina auto").clicked() {
                         self.ppt_spl = spl.min as u8;
                         self.ppt_sppt = sppt.min as u8;
                         self.ppt_fppt = fppt.min as u8;
-                        self.send(Command::SetPpt {
-                            spl: 5,
-                            sppt: 5,
-                            fppt: 5,
-                        });
-                        self.notify("Limiti CPU in auto");
+                        self.send_notify(
+                            Command::SetPpt {
+                                spl: 5,
+                                sppt: 5,
+                                fppt: 5,
+                            },
+                            "Limiti CPU in auto",
+                        );
                     }
                 });
                 ui.add_space(8.0);
@@ -1894,17 +1902,19 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if primary_button(ui, "Applica limiti GPU").clicked() {
-                        self.send(Command::SetNvLimits {
+                        let limits = self.send(Command::SetNvLimits {
                             temp_target: self.nv_temp,
                             dynamic_boost: self.nv_boost,
                         });
-                        if state.gpu.offsets_supported {
-                            self.send(Command::SetGpuOffsets {
-                                base_clock: self.gpu_base,
-                                memory_clock: self.gpu_mem,
-                            });
+                        let ok = limits
+                            && (!state.gpu.offsets_supported
+                                || self.send(Command::SetGpuOffsets {
+                                    base_clock: self.gpu_base,
+                                    memory_clock: self.gpu_mem,
+                                }));
+                        if ok {
+                            self.notify("Limiti GPU applicati");
                         }
-                        self.notify("Limiti GPU applicati");
                     }
                 });
                 ui.add_space(8.0);
@@ -1936,12 +1946,14 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut enabled = state.manual.enabled;
                     if switch(ui, &mut enabled) {
-                        self.send(Command::SetManualEnabled { enabled });
-                        self.notify(if enabled {
-                            "Modalità manuale attiva"
-                        } else {
-                            "Modalità manuale disattivata (ventole auto)"
-                        });
+                        self.send_notify(
+                            Command::SetManualEnabled { enabled },
+                            if enabled {
+                                "Modalità manuale attiva"
+                            } else {
+                                "Modalità manuale disattivata (ventole auto)"
+                            },
+                        );
                     }
                     ui.add_space(6.0);
                     ui.label(
@@ -2022,8 +2034,10 @@ impl App {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 if primary_button(ui, "Applica profilo ora").clicked() {
-                    self.send(Command::SetManualEnabled { enabled: true });
-                    self.notify("Profilo manuale applicato");
+                    self.send_notify(
+                        Command::SetManualEnabled { enabled: true },
+                        "Profilo manuale applicato",
+                    );
                 }
                 ui.label(
                     RichText::new(format!(
@@ -2052,21 +2066,23 @@ impl App {
                 return;
             }
         }
-        self.send(Command::SaveManualProfile {
-            source: source.to_string(),
-            cpu: self.fans[0].points(),
-            gpu: self.fans[1].points(),
-            nv_temp_target: self.nv_temp,
-            nv_dynamic_boost: self.nv_boost,
-            spl: self.ppt_spl,
-            sppt: self.ppt_sppt,
-            fppt: self.ppt_fppt,
-        });
-        self.notify(if source == "ac" {
-            "Profilo manuale AC salvato"
-        } else {
-            "Profilo manuale batteria salvato"
-        });
+        self.send_notify(
+            Command::SaveManualProfile {
+                source: source.to_string(),
+                cpu: self.fans[0].points(),
+                gpu: self.fans[1].points(),
+                nv_temp_target: self.nv_temp,
+                nv_dynamic_boost: self.nv_boost,
+                spl: self.ppt_spl,
+                sppt: self.ppt_sppt,
+                fppt: self.ppt_fppt,
+            },
+            if source == "ac" {
+                "Profilo manuale AC salvato"
+            } else {
+                "Profilo manuale batteria salvato"
+            },
+        );
     }
 
     fn battery_page(&mut self, ui: &mut egui::Ui, state: &State) {
@@ -2175,7 +2191,7 @@ impl App {
                 &mut limited,
             ) {
                 self.charge_limit = if limited { 80 } else { 100 };
-                self.send(Command::SetChargeLimit {
+                let _ = self.send(Command::SetChargeLimit {
                     value: self.charge_limit,
                 });
             }
@@ -2209,7 +2225,7 @@ impl App {
                     .step_by(5.0),
             );
             if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                self.send(Command::SetChargeLimit {
+                let _ = self.send(Command::SetChargeLimit {
                     value: self.charge_limit,
                 });
             }
@@ -2233,7 +2249,7 @@ impl App {
                     );
                     if response.clicked() {
                         self.charge_limit = v;
-                        self.send(Command::SetChargeLimit { value: v });
+                        let _ = self.send(Command::SetChargeLimit { value: v });
                     }
                 }
             });
@@ -2277,15 +2293,8 @@ impl App {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     chip(
                         ui,
-                        &format!(
-                            "MUX {}",
-                            if state.gpu.mux_mode == 0 {
-                                "ULTIMATE"
-                            } else {
-                                "HYBRID"
-                            }
-                        ),
-                        if state.gpu.mux_mode == 0 {
+                        mux_label(state.gpu.mux_mode),
+                        if state.gpu.mux_mode == Some(0) {
                             ACCENT
                         } else {
                             GREEN
@@ -2382,7 +2391,7 @@ impl App {
                         .show_value(false),
                 );
                 if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                    self.send(Command::SetDisplayBrightness {
+                    let _ = self.send(Command::SetDisplayBrightness {
                         value: self.display_brightness,
                     });
                 }
@@ -2508,12 +2517,14 @@ impl App {
                         "Permette alla CPU di superare la frequenza base.",
                         &mut boost,
                     ) {
-                        self.send(Command::SetCpuBoost { value: boost });
-                        self.notify(if boost {
-                            "CPU Boost attivato"
-                        } else {
-                            "CPU Boost disattivato"
-                        });
+                        self.send_notify(
+                            Command::SetCpuBoost { value: boost },
+                            if boost {
+                                "CPU Boost attivato"
+                            } else {
+                                "CPU Boost disattivato"
+                            },
+                        );
                     }
                     hr(ui);
                 }
@@ -2524,7 +2535,7 @@ impl App {
                     "Beep del firmware all'accensione.",
                     &mut sound,
                 ) {
-                    self.send(Command::SetBootSound { value: sound });
+                    let _ = self.send(Command::SetBootSound { value: sound });
                 }
                 hr(ui);
                 let mut od = state.gpu.panel_overdrive;
@@ -2534,7 +2545,7 @@ impl App {
                     "Riduce il tempo di risposta del pannello.",
                     &mut od,
                 ) {
-                    self.send(Command::SetPanelOverdrive { value: od });
+                    let _ = self.send(Command::SetPanelOverdrive { value: od });
                 }
                 hr(ui);
                 if toggle_row(
@@ -3826,6 +3837,14 @@ fn battery_status_label(status: &str) -> String {
                 None => "—".to_string(),
             }
         }
+    }
+}
+
+fn mux_label(mux: Option<u8>) -> &'static str {
+    match mux {
+        Some(0) => "MUX ULTIMATE",
+        Some(_) => "MUX HYBRID",
+        None => "SENZA MUX",
     }
 }
 

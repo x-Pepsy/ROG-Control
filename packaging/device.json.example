@@ -5,7 +5,7 @@
   "ppt_fppt": { "min": 28, "max": 125 },
   "fppt_supported": true,
   "gpu_temp": { "min": 75, "max": 87 },
-  "gpu_boost": { "min": 0, "max": 25 },
+  "gpu_boost": { "min": 5, "max": 25 },
   "gpu_base": { "min": 0, "max": 200 },
   "gpu_mem": { "min": 0, "max": 300 }
 }

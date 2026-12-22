@@ -10,7 +10,7 @@ if [[ $EUID -ne 0 ]]; then
 fi
 
 echo "==> Compilazione release"
-cargo build --release
+cargo build --release --locked
 
 echo "==> Installazione binari in /usr/local/bin"
 $SUDO install -Dm755 target/release/rog-control /usr/local/bin/rog-control
@@ -33,7 +33,9 @@ $SUDO install -Dm644 packaging/device.json.example /usr/local/share/doc/rog-cont
 
 echo "==> Attivazione demone"
 $SUDO systemctl daemon-reload
-$SUDO systemctl enable --now rog-control-daemon.service
+$SUDO systemctl enable rog-control-daemon.service
+# restart e non "enable --now": negli aggiornamenti va avviato il binario nuovo.
+$SUDO systemctl restart rog-control-daemon.service
 $SUDO systemctl --no-pager --lines=0 status rog-control-daemon.service || true
 
 echo

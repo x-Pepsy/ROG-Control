@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use rog_control::hardware::{Hardware, HwResult};
 use rog_control::protocol::*;
+use rog_control::sysfs::Sys;
 
 fn group_gid(name: &str) -> Option<u32> {
     let text = fs::read_to_string("/etc/group").ok()?;
@@ -84,13 +85,15 @@ fn handle_command(hw: &mut Hardware, command: Command) -> HwResult<()> {
             fppt,
         } => hw.save_manual_profile(
             &source,
-            cpu,
-            gpu,
-            nv_temp_target,
-            nv_dynamic_boost,
-            spl,
-            sppt,
-            fppt,
+            ManualProfile {
+                cpu,
+                gpu,
+                nv_temp_target,
+                nv_dynamic_boost,
+                spl,
+                sppt,
+                fppt,
+            },
         ),
         Command::SetManualEnabled { enabled } => hw.set_manual_enabled(enabled),
         Command::SetChargeLimit { value } => hw.set_charge_limit(value),
@@ -148,7 +151,7 @@ fn ac_online() -> bool {
 /// di alimentazione (AC <-> batteria), come fa Armoury Crate.
 fn spawn_power_monitor() {
     std::thread::spawn(|| {
-        let mut hw = Hardware::new();
+        let mut hw = Hardware::new(Sys::default());
         if hw.config.manual_enabled {
             if let Err(e) = hw.apply_manual_for_current_source() {
                 eprintln!("profilo manuale non applicato all'avvio: {e}");
@@ -181,12 +184,8 @@ fn spawn_boot_retry() {
     std::thread::spawn(|| {
         for delay in [5u64, 15, 40] {
             std::thread::sleep(Duration::from_secs(delay));
-            let hw = Hardware::new_without_restore();
-            if hw.config.manual_enabled {
-                if let Err(e) = hw.apply_manual_for_current_source() {
-                    eprintln!("retry profilo manuale non applicato: {e}");
-                }
-            }
+            let hw = Hardware::new_without_restore(Sys::default());
+            // Applica già il profilo manuale quando è attivo.
             hw.retry_gpu_settings();
         }
     });
@@ -206,7 +205,7 @@ fn main() {
         "rog-control-daemon {} in ascolto su {}",
         DAEMON_VERSION, SOCKET_PATH
     );
-    let mut hw = Hardware::new();
+    let mut hw = Hardware::new(Sys::default());
     spawn_power_monitor();
     spawn_boot_retry();
 

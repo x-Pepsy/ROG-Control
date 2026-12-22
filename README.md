@@ -89,7 +89,7 @@ PPT and GPU limits are **device-specific**. ROG Control detects the model from D
 
 - **ROG Strix G713RM** has a built-in profile with the official Armoury Crate ranges:
   - SPL 28–90 W, SPPT 28–100 W, FPPT 28–125 W
-  - GPU thermal target 75–87 °C, Dynamic Boost 0–25 W
+  - GPU thermal target 75–87 °C, Dynamic Boost 5–25 W
   - Base clock offset 0–200 MHz, memory clock offset 0–300 MHz
 - Other ASUS ROG models use a **generic profile**. PPT ranges are read from
   `asus-armoury` when the firmware exposes them; GPU limits use conservative
@@ -108,7 +108,7 @@ Example:
   "ppt_fppt": { "min": 28, "max": 125 },
   "fppt_supported": true,
   "gpu_temp": { "min": 75, "max": 87 },
-  "gpu_boost": { "min": 0, "max": 25 },
+  "gpu_boost": { "min": 5, "max": 25 },
   "gpu_base": { "min": 0, "max": 200 },
   "gpu_mem": { "min": 0, "max": 300 }
 }

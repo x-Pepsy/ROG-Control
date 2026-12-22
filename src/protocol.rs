@@ -268,7 +268,8 @@ pub struct BatteryState {
 pub struct GpuState {
     pub mode: String,
     pub dgpu_disabled: bool,
-    pub mux_mode: u8,
+    /// 0 = solo dGPU, 1 = Optimus/Hybrid, None = nessun MUX.
+    pub mux_mode: Option<u8>,
     pub panel_overdrive: bool,
     pub boot_sound: bool,
     pub charge_mode: u8,
