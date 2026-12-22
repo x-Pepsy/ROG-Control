@@ -26,12 +26,19 @@ pub fn pill(icon: impl Into<Icon>, text: impl Into<SharedString>, cx: &App) -> D
         .gap_2()
         .flex_shrink_0()
         .rounded(cx.theme().radius)
-        .border_1()
-        .border_color(cx.theme().border)
-        .bg(cx.theme().group_box)
+        .bg(cx.theme().secondary)
         .text_sm()
         .child(icon.into().small().text_color(cx.theme().muted_foreground))
         .child(text.into())
+}
+
+/// Quadratino di stato, accanto a un testo che dice la stessa cosa.
+pub fn dot(color: Hsla) -> Div {
+    div()
+        .size(px(7.))
+        .flex_shrink_0()
+        .rounded(px(1.5))
+        .bg(color)
 }
 
 /// Riga con nome a sinistra e valore a destra.
@@ -67,7 +74,7 @@ pub fn bar(fraction: f32, color: Hsla, cx: &App) -> Div {
     div()
         .relative()
         .w_full()
-        .h(px(6.))
+        .h(px(4.))
         .rounded_full()
         .bg(cx.theme().muted)
         .child(

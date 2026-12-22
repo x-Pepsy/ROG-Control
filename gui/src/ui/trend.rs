@@ -41,7 +41,7 @@ fn paint_series(series: &Series, max: f32, bounds: Bounds<Pixels>, window: &mut 
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             continue;
         };
-        let mut line = PathBuilder::stroke(px(2.));
+        let mut line = PathBuilder::stroke(px(1.75));
         let mut area = PathBuilder::fill();
         area.move_to(point(first.x, bounds.bottom()));
         area.line_to(*first);
@@ -56,7 +56,7 @@ fn paint_series(series: &Series, max: f32, bounds: Bounds<Pixels>, window: &mut 
             if let Ok(path) = area.build() {
                 let wash = linear_gradient(
                     180.,
-                    linear_color_stop(series.color.opacity(0.16), 0.),
+                    linear_color_stop(series.color.opacity(0.10), 0.),
                     linear_color_stop(series.color.opacity(0.), 1.),
                 );
                 window.paint_path(path, wash);
@@ -135,7 +135,7 @@ impl Trend {
                         .text_color(cx.theme().muted_foreground)
                         .child(s.name.clone()),
                 )
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(value))
+                .child(div().font_weight(FontWeight::MEDIUM).child(value))
         }))
     }
 
@@ -176,7 +176,7 @@ impl Trend {
                         .text_sm()
                         .child(div().w(px(10.)).h(px(3.)).rounded_full().bg(s.color))
                         .child(div().flex_1().child(s.name.clone()))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child(format!(
+                        .child(div().font_weight(FontWeight::MEDIUM).child(format!(
                             "{} {}",
                             number(p.1, 0),
                             self.unit

@@ -249,4 +249,7 @@ sudo systemctl daemon-reload
 
 - [gpui-kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), used by the new interface.
 - **Archivo Black** font, SIL Open Font License 1.1 (`assets/OFL.txt`).
+- **Inter** font, SIL Open Font License 1.1 (`assets/OFL-Inter.txt`), reduced to three
+  weights with fixed-width digits by `assets/make-fonts.py`.
+- The dark palette of the new interface follows [OpenCode](https://github.com/anomalyco/opencode) (MIT).
 - Aura packet layout documented by the [asusctl](https://gitlab.com/asus-linux/asusctl) project (MPL-2.0).

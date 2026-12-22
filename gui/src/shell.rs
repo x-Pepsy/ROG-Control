@@ -8,7 +8,7 @@ use gpui_kit::component::{
     h_flex,
     notification::Notification,
     scroll::ScrollableElement,
-    sidebar::{Sidebar, SidebarGroup, SidebarHeader, SidebarMenu, SidebarMenuItem},
+    sidebar::{Sidebar, SidebarGroup, SidebarMenu, SidebarMenuItem},
     status_bar::StatusBar,
     v_flex,
 };
@@ -19,7 +19,7 @@ use rog_control::protocol::State;
 use crate::backend::{Backend, Notice};
 use crate::pages::{Home, Page};
 use crate::theme::LOGO_FONT;
-use crate::ui::muted;
+use crate::ui::{dot, muted};
 
 pub struct Shell {
     backend: Entity<Backend>,
@@ -60,33 +60,22 @@ impl Shell {
     }
 
     fn title_bar(&self, cx: &App) -> impl IntoElement {
-        TitleBar::new().child(
-            div()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child("ROG Control"),
+        TitleBar::new().bg(cx.theme().title_bar).child(
+            h_flex()
+                .px_1()
+                .gap_2()
+                .child(
+                    div()
+                        .font_family(LOGO_FONT)
+                        .text_size(px(15.))
+                        .text_color(cx.theme().foreground)
+                        .child("ROG"),
+                )
+                .child(muted("Control", cx).text_sm()),
         )
     }
 
     fn sidebar(&self, state: Option<&State>, cx: &mut Context<Self>) -> impl IntoElement {
-        let brand = v_flex()
-            .px_2()
-            .pt_2()
-            .pb_1()
-            .child(
-                div()
-                    .font_family(LOGO_FONT)
-                    .text_size(px(30.))
-                    .line_height(relative(1.))
-                    .text_color(cx.theme().link)
-                    .child("ROG"),
-            )
-            .child(
-                div()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Control"),
-            );
         let groups = Page::GROUPS.into_iter().filter_map(|(name, pages)| {
             let items: Vec<_> = (pages.iter().copied())
                 .filter(|page| state.is_none_or(|s| page.available(s)))
@@ -105,8 +94,7 @@ impl Shell {
             })
         });
         Sidebar::new("navigazione")
-            .w(px(216.))
-            .header(SidebarHeader::new().child(brand))
+            .w(px(208.))
             .children(groups.collect::<Vec<_>>())
     }
 
@@ -124,12 +112,7 @@ impl Shell {
             (None, None) => (cx.theme().warning, "Connessione al demone…".to_string()),
         };
         StatusBar::new()
-            .left(
-                h_flex()
-                    .gap_2()
-                    .child(div().size(px(8.)).rounded_full().bg(color))
-                    .child(text),
-            )
+            .left(h_flex().gap_2().child(dot(color)).child(text))
             .when_some(state, |this, s| {
                 let system = &s.system;
                 this.right(if system.kernel.is_empty() {
@@ -257,7 +240,7 @@ impl Render for Shell {
         };
         v_flex()
             .size_full()
-            .bg(cx.theme().background)
+            .bg(cx.theme().title_bar)
             .text_color(cx.theme().foreground)
             .child(self.title_bar(cx))
             .child(
@@ -266,7 +249,18 @@ impl Render for Shell {
                     .min_h_0()
                     .items_stretch()
                     .child(self.sidebar(state, cx))
-                    .child(div().flex_1().min_w_0().h_full().child(body)),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .mr_2()
+                            .rounded(cx.theme().radius_lg)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .bg(cx.theme().background)
+                            .overflow_hidden()
+                            .child(body),
+                    ),
             )
             .child(self.status_bar(state, cx))
     }

@@ -4,7 +4,6 @@ use gpui_kit::component::{
     slider::{Slider, SliderEvent, SliderState},
     switch::Switch,
     tab::{Tab, TabBar},
-    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -152,8 +151,8 @@ impl Home {
                     .child(
                         div()
                             .truncate()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
+                            .text_xl()
+                            .font_weight(FontWeight::SEMIBOLD)
                             .child(model_name(system)),
                     )
                     .child(
@@ -177,28 +176,24 @@ impl Home {
 
     fn modes(&self, state: &State, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.backend.read(cx).busy();
+        let theme = cx.theme();
         h_flex()
-            .gap_3()
+            .p_1()
+            .gap_1()
             .items_stretch()
+            .rounded(theme.radius_lg)
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.group_box)
             .children(MODES.iter().map(|mode| {
                 let active = state.operating_mode == mode.id;
                 let theme = cx.theme();
-                let (border, background, icon_bg, icon_color) = if active {
-                    (
-                        theme.primary,
-                        theme.primary.opacity(0.14),
-                        theme.primary,
-                        theme.primary_foreground,
-                    )
+                let ink = if active {
+                    theme.foreground
                 } else {
-                    (
-                        theme.border,
-                        theme.group_box,
-                        theme.muted,
-                        theme.muted_foreground,
-                    )
+                    theme.muted_foreground
                 };
-                let hover = theme.secondary_hover;
+                let hover = theme.secondary;
                 h_flex()
                     .when(!wide, |this| this.flex_col().items_start())
                     .id(mode.id)
@@ -207,21 +202,16 @@ impl Home {
                     .aria_label(mode.title)
                     .flex_1()
                     .min_w_0()
-                    .p_3()
+                    .px_3()
+                    .py(px(10.))
                     .gap_3()
-                    .rounded(theme.radius_lg)
+                    .rounded(theme.radius)
                     .border_1()
-                    .border_color(border)
-                    .bg(background)
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .size(px(38.))
-                            .justify_center()
-                            .rounded(theme.radius)
-                            .bg(icon_bg)
-                            .child(Icon::new(mode.icon).text_color(icon_color)),
-                    )
+                    .border_color(theme.transparent)
+                    .when(active, |this| {
+                        this.bg(theme.muted).border_color(theme.input)
+                    })
+                    .child(Icon::new(mode.icon).text_color(ink))
                     .child(
                         v_flex()
                             .min_w_0()
@@ -230,7 +220,8 @@ impl Home {
                                 div()
                                     .truncate()
                                     .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ink)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(mode.title),
                             )
                             .child(muted(mode.detail, cx).truncate()),
@@ -252,7 +243,7 @@ impl Home {
     }
 
     fn cpu(&self, state: &State, cx: &App) -> Card {
-        let color = cx.theme().chart_1;
+        let color = cx.theme().progress_bar;
         let temp = cpu_temp(state);
         let frequency = match state.cpu.freq_mhz {
             mhz if mhz > 0. => format!("{} GHz", number(mhz / 1000., 2)),
@@ -283,7 +274,7 @@ impl Home {
     }
 
     fn gpu(&self, state: &State, cx: &App) -> Card {
-        let color = cx.theme().chart_2;
+        let color = cx.theme().progress_bar;
         let card = Card::new(IconName::CircuitBoard, "Scheda grafica");
         let Some(n) = &state.nvidia else {
             let (icon, title, detail) = if state.gpu.nvidia_power == "suspended" {
@@ -315,12 +306,7 @@ impl Home {
                             .min_w_0()
                             .gap_2()
                             .child(Icon::new(icon).text_color(color))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(title),
-                            )
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
                             .child(muted(detail, cx)),
                     ),
             );
@@ -392,7 +378,7 @@ impl Home {
 
     fn fans(&self, state: &State, cx: &App) -> Card {
         let fans = spinning(state);
-        let color = cx.theme().chart_1;
+        let color = cx.theme().muted_foreground;
         Card::new(IconName::Fan, "Ventole")
             .when(fans.is_empty(), |this| {
                 this.child(muted("Nessuna ventola in funzione.", cx))
@@ -412,7 +398,7 @@ impl Home {
                                     .child(
                                         div()
                                             .text_xl()
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .child(number(fan.rpm as f32, 0)),
                                     )
                                     .child(muted("rpm", cx)),
@@ -424,13 +410,19 @@ impl Home {
                         color,
                         cx,
                     ))))
-                    .child(h_flex().w(px(92.)).flex_shrink_0().justify_end().child(
-                        Tag::secondary().small().child(if fan.custom {
-                            "Personalizzata"
-                        } else {
-                            "Automatica"
-                        }),
-                    ))
+                    .child(
+                        muted(
+                            if fan.custom {
+                                "Curva tua"
+                            } else {
+                                "Automatica"
+                            },
+                            cx,
+                        )
+                        .w(px(66.))
+                        .flex_shrink_0()
+                        .text_right(),
+                    )
             }))
     }
 
@@ -438,7 +430,7 @@ impl Home {
         let color = match battery.capacity {
             0..=14 => cx.theme().danger,
             15..=29 => cx.theme().warning,
-            _ => cx.theme().success,
+            _ => cx.theme().progress_bar,
         };
         let limit = battery.charge_limit.filter(|l| *l < 100);
         Card::new(IconName::BatteryCharging, "Batteria")
@@ -454,7 +446,7 @@ impl Home {
                                 div()
                                     .text_3xl()
                                     .line_height(relative(1.))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(format!("{}%", battery.capacity)),
                             )
                             .when(battery.power_now_w > 0., |this| {
@@ -472,7 +464,7 @@ impl Home {
                                 this.child(
                                     div()
                                         .absolute()
-                                        .top(px(-3.))
+                                        .top(px(-4.))
                                         .left(relative(f32::from(limit) / 100.))
                                         .w(px(2.))
                                         .h(px(12.))
@@ -497,7 +489,7 @@ impl Home {
             if fraction >= 0.9 {
                 cx.theme().warning
             } else {
-                cx.theme().chart_1
+                cx.theme().progress_bar
             }
         };
         let ram = memory.used_mb as f32 / memory.total_mb.max(1) as f32;
@@ -539,7 +531,7 @@ impl Home {
     }
 
     fn sensors(&self, state: &State, cx: &App) -> Card {
-        let normal = cx.theme().chart_1;
+        let normal = cx.theme().progress_bar;
         Card::new(IconName::Thermometer, "Sensori").child(
             v_flex()
                 .gap_2()
@@ -692,11 +684,11 @@ impl Home {
         // Statico, stroboscopio e flash usano un colore; respiro e stelle due.
         let two = matches!(aura.mode, 1 | 4);
         let generated = matches!(aura.mode, 2 | 3 | 5 | 6);
-        let strip = div().h(px(36.)).rounded(cx.theme().radius);
+        let strip = div().h(px(24.)).rounded(cx.theme().radius);
         let (strip, detail) = if generated {
             let colors = [0xff3b30, 0xffcc00, 0x34c759, 0x32ade6, 0xaf52de, 0xff3b30];
             let strip = h_flex()
-                .h(px(36.))
+                .h(px(24.))
                 .rounded(cx.theme().radius)
                 .overflow_hidden()
                 .children(colors.windows(2).map(|pair| {

@@ -63,7 +63,7 @@ impl RenderOnce for Card {
                             .min_w_0()
                             .truncate()
                             .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(self.title),
                     )
                     .when_some(self.action, |this, action| this.child(action)),

@@ -48,7 +48,7 @@ impl RenderOnce for Gauge {
                     |_, _, _| {},
                     move |bounds, _, window, _| {
                         let outer = bounds.size.width.as_f32() / 2.;
-                        let arc = Arc::new().inner_radius(outer - 9.).outer_radius(outer);
+                        let arc = Arc::new().inner_radius(outer - 5.).outer_radius(outer);
                         let mut paint = |fraction: f32, color: Hsla| {
                             let end = START + SWEEP * fraction;
                             arc.paint(
@@ -77,7 +77,7 @@ impl RenderOnce for Gauge {
                         div()
                             .text_3xl()
                             .line_height(relative(1.1))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .child(self.value),
                     )
                     .child(
