@@ -1,4 +1,5 @@
-//! Ventole dei portatili ASUS (`asus` + `asus_custom_fan_curve`).
+//! Ventole: portatili ASUS (`asus` + `asus_custom_fan_curve`, 8 punti) e
+//! schede madri desktop ([`nuvoton`], 4 punti).
 
 use crate::error::{HwError, HwResult, Report};
 use crate::protocol::{CurvePoint, FanCurve, FanState};
@@ -6,10 +7,12 @@ use crate::sysfs::Sys;
 
 use super::hwmon_by_name;
 
-pub const POINTS: usize = 8;
+mod nuvoton;
+
+const POINTS: usize = 8;
 const FANS: std::ops::RangeInclusive<u8> = 1..=3;
 
-pub fn default_curve(fan: u8) -> Vec<CurvePoint> {
+pub(super) fn default_curve(fan: u8) -> Vec<CurvePoint> {
     let pwm: [u8; POINTS] = if fan == 1 {
         [0, 30, 50, 80, 120, 160, 200, 255]
     } else {
@@ -43,7 +46,7 @@ fn pwm_at(points: &[CurvePoint], temp: u8) -> u32 {
 /// Raffreddamento minimo garantito: (temperatura, percentuale).
 const SAFETY: [(u8, u32); 2] = [(80, 20), (90, 40)];
 
-pub fn validate(points: &[CurvePoint], expected: usize) -> HwResult<()> {
+fn validate(points: &[CurvePoint], expected: usize) -> HwResult<()> {
     if points.len() != expected {
         return Err(HwError::invalid(format!(
             "la curva deve avere esattamente {expected} punti"
@@ -79,13 +82,49 @@ pub fn validate(points: &[CurvePoint], expected: usize) -> HwResult<()> {
     Ok(())
 }
 
-pub fn validate_all(curves: &[FanCurve]) -> HwResult<()> {
-    curves.iter().try_for_each(|c| {
-        validate(&c.points, POINTS).map_err(|e| HwError::invalid(format!("ventola {}: {e}", c.fan)))
-    })
+/// Controlla una curva per la macchina in uso. All'avvio il driver può non
+/// essere ancora caricato: in quel caso decide il numero di punti.
+pub fn check(sys: &Sys, curve: &FanCurve) -> HwResult<()> {
+    let desktop = if hwmon_by_name(sys, "asus_custom_fan_curve").is_some() {
+        false
+    } else {
+        nuvoton::find(sys).is_some() || curve.points.len() == nuvoton::POINTS
+    };
+    let result = if desktop {
+        nuvoton::validate(&curve.points)
+    } else {
+        validate(&curve.points, POINTS)
+    };
+    result.map_err(|e| HwError::invalid(format!("ventola {}: {e}", curve.fan)))
 }
 
-pub fn states(sys: &Sys) -> Vec<FanState> {
+/// Ventole rilevate. `configured` sono le curve in vigore.
+pub fn states(sys: &Sys, configured: &[FanCurve]) -> Vec<FanState> {
+    if hwmon_by_name(sys, "asus").is_some() {
+        return laptop_states(sys);
+    }
+    let mut fans = nuvoton::find(sys)
+        .map(|chip| nuvoton::states(sys, &chip, configured))
+        .unwrap_or_default();
+    fans.extend(nuvoton::ec_fans(sys));
+    fans
+}
+
+/// Porta le ventole allo stato voluto: curva per quelle elencate, automatico
+/// per le altre.
+///
+/// `release` va passato solo se sui portatili le curve attive possono essere
+/// del demone: quelle impostate da altri programmi non vanno toccate.
+pub fn apply(sys: &Sys, want: &[FanCurve], release: bool) -> Report {
+    if hwmon_by_name(sys, "asus_custom_fan_curve").is_none() {
+        if let Some(chip) = nuvoton::find(sys) {
+            return nuvoton::apply(sys, &chip, want);
+        }
+    }
+    laptop_apply(sys, want, release)
+}
+
+fn laptop_states(sys: &Sys) -> Vec<FanState> {
     let Some(base) = hwmon_by_name(sys, "asus") else {
         return Vec::new();
     };
@@ -130,6 +169,7 @@ pub fn states(sys: &Sys) -> Vec<FanState> {
             } else {
                 default_curve(fan)
             },
+            ..Default::default()
         })
     })
     .collect()
@@ -139,16 +179,10 @@ fn is_custom(sys: &Sys, curve: &std::path::Path, fan: u8) -> bool {
     sys.read(curve.join(format!("pwm{fan}_enable"))).as_deref() == Some("1")
 }
 
-/// Porta le ventole allo stato voluto: curva per quelle elencate, automatico
-/// per tutte le altre.
-///
 /// Nel driver asus-wmi `pwmN_enable=2` (e ogni scrittura del profilo termico)
 /// disattiva le curve di *tutte* le ventole: prima si liberano quelle che
 /// tornano automatiche, poi si scrivono le curve richieste.
-///
-/// `release` va passato solo se le curve attive possono essere del demone:
-/// quelle impostate da altri programmi non vanno toccate senza motivo.
-pub fn apply(sys: &Sys, want: &[FanCurve], release: bool) -> Report {
+fn laptop_apply(sys: &Sys, want: &[FanCurve], release: bool) -> Report {
     let mut report = Report::default();
     let Some(curve) = hwmon_by_name(sys, "asus_custom_fan_curve") else {
         if !want.is_empty() {

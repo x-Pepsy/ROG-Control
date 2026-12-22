@@ -8,6 +8,7 @@ use crate::sysfs::Sys;
 
 const PROFILE: &str = "/sys/firmware/acpi/platform_profile";
 const CHOICES: &str = "/sys/firmware/acpi/platform_profile_choices";
+const CPUFREQ: &str = "/sys/devices/system/cpu/cpufreq";
 const SUPPLIES: &str = "/sys/class/power_supply";
 
 /// Livelli usati dal demone, tradotti nei nomi offerti dal driver.
@@ -35,20 +36,40 @@ impl Level {
 }
 
 pub fn profile(sys: &Sys) -> ProfileState {
-    ProfileState {
-        current: sys.read(PROFILE).unwrap_or_default(),
-        choices: sys
-            .read(CHOICES)
+    let choices = if sys.exists(PROFILE) {
+        sys.read(CHOICES)
             .map(|s| s.split_whitespace().map(str::to_string).collect())
-            .unwrap_or_default(),
+            .unwrap_or_default()
+    } else if !epp_policies(sys).is_empty() {
+        ["quiet", "balanced", "performance"]
+            .map(str::to_string)
+            .to_vec()
+    } else {
+        Vec::new()
+    };
+    ProfileState {
+        current: current_profile(sys).unwrap_or_default(),
+        choices,
     }
 }
 
 pub fn current_profile(sys: &Sys) -> Option<String> {
-    sys.read(PROFILE).filter(|p| !p.is_empty())
+    if sys.exists(PROFILE) {
+        return sys.read(PROFILE).filter(|p| !p.is_empty());
+    }
+    let policy = epp_policies(sys).into_iter().next()?;
+    let name = match sys.read(policy.join(EPP))?.as_str() {
+        "power" | "balance_power" => "quiet",
+        "performance" => "performance",
+        _ => "balanced",
+    };
+    Some(name.to_string())
 }
 
 pub fn write_level(sys: &Sys, level: Level) -> HwResult<()> {
+    if !sys.exists(PROFILE) {
+        return write_epp(sys, level);
+    }
     let choices = profile(sys).choices;
     let name = level
         .names()
@@ -60,11 +81,43 @@ pub fn write_level(sys: &Sys, level: Level) -> HwResult<()> {
 
 /// Riscrive il profilo corrente: il firmware ricarica i propri limiti.
 pub fn rewrite_profile(sys: &Sys) -> HwResult<()> {
-    match current_profile(sys) {
+    match sys.read(PROFILE) {
         // "custom" indica più driver con profili diversi: non è scrivibile.
-        Some(p) if p != "custom" => sys.set(PROFILE, &p),
+        Some(p) if !p.is_empty() && p != "custom" => sys.set(PROFILE, &p),
         _ => Ok(()),
     }
+}
+
+// I PC desktop non hanno un profilo ACPI: si usa la preferenza tra energia e
+// prestazioni della CPU (amd-pstate-epp, intel_pstate).
+
+const EPP: &str = "energy_performance_preference";
+
+fn epp_policies(sys: &Sys) -> Vec<PathBuf> {
+    let mut policies = sys.list(CPUFREQ);
+    policies.retain(|p| sys.exists(p.join(EPP)));
+    policies
+}
+
+fn write_epp(sys: &Sys, level: Level) -> HwResult<()> {
+    let policies = epp_policies(sys);
+    if policies.is_empty() {
+        return Err(HwError::unsupported("profilo energetico"));
+    }
+    let value = match level {
+        Level::Quiet => "balance_power",
+        Level::Balanced => "balance_performance",
+        Level::Performance => "performance",
+    };
+    for policy in policies {
+        // Col governor "performance" il driver rifiuta ogni altra preferenza.
+        let governor = policy.join("scaling_governor");
+        if sys.read(&governor).as_deref() == Some("performance") {
+            sys.set(governor, "powersave")?;
+        }
+        sys.set(policy.join(EPP), value)?;
+    }
+    Ok(())
 }
 
 /// Alimentatori e batterie del computer, escluse quelle di mouse e cuffie.
@@ -208,5 +261,30 @@ mod tests {
         assert_eq!(r.get(PROFILE), "low-power");
         assert_eq!(Level::from_name("low-power"), Some(Level::Quiet));
         assert_eq!(Level::from_name("custom"), None);
+    }
+
+    #[test]
+    fn desktop_levels_use_the_cpu_preference() {
+        let r = TempRoot::new();
+        let sys = Sys::new(r.path());
+        for n in [0, 1, 10] {
+            r.put(&format!("{CPUFREQ}/policy{n}/{EPP}"), "performance")
+                .put(
+                    &format!("{CPUFREQ}/policy{n}/scaling_governor"),
+                    "performance",
+                );
+        }
+        r.put(&format!("{CPUFREQ}/boost"), "1");
+        assert_eq!(current_profile(&sys).as_deref(), Some("performance"));
+        for level in [Level::Quiet, Level::Balanced, Level::Performance] {
+            write_level(&sys, level).unwrap();
+            let current = current_profile(&sys).unwrap();
+            assert_eq!(Level::from_name(&current), Some(level));
+        }
+        assert_eq!(
+            r.get(&format!("{CPUFREQ}/policy10/scaling_governor")),
+            "powersave"
+        );
+        rewrite_profile(&sys).unwrap();
     }
 }

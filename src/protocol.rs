@@ -62,6 +62,10 @@ pub enum Command {
     SetGpuOffsets {
         offsets: GpuOffsets,
     },
+    /// Limite di potenza della GPU NVIDIA in watt; `None` = predefinito.
+    SetGpuPowerLimit {
+        watts: Option<u32>,
+    },
     /// Salva il profilo manuale per la sorgente indicata ("ac" o "battery").
     SaveManualProfile {
         source: String,
@@ -121,7 +125,9 @@ pub struct State {
     pub ac_online: bool,
     /// `None` = funzione assente su questa macchina.
     pub keyboard: Option<KeyboardState>,
+    /// Ultimo effetto applicato da ROG Control.
     pub aura: Option<AuraState>,
+    pub aura_device: Option<AuraDevice>,
     pub fans: Vec<FanState>,
     pub profile: ProfileState,
     pub battery: Option<BatteryState>,
@@ -157,6 +163,9 @@ pub struct DeviceLimits {
     pub gpu_boost: ValueRange,
     pub gpu_base: ValueRange,
     pub gpu_mem: ValueRange,
+    /// Nomi delle ventole scelti in `device.json`.
+    #[serde(default)]
+    pub fan_labels: std::collections::BTreeMap<u8, String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -221,6 +230,14 @@ impl Default for AuraState {
     }
 }
 
+/// Controller Aura rilevato e modalità che accetta.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AuraDevice {
+    /// "keyboard" o "motherboard".
+    pub kind: String,
+    pub modes: Vec<u8>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct FanState {
     pub fan: u8,
@@ -230,6 +247,9 @@ pub struct FanState {
     pub controllable: bool,
     pub custom: bool,
     pub points: Vec<CurvePoint>,
+    /// Sensore che comanda la curva, quando il chip lo dichiara.
+    pub temp_source: Option<String>,
+    pub temp_c: Option<f32>,
 }
 
 /// Limiti di potenza CPU in watt: sostenuto, breve durata e picco.
@@ -289,6 +309,8 @@ pub struct GpuState {
     pub boot_sound: Option<bool>,
     pub pending_reboot: bool,
     pub dgpu_available: bool,
+    /// Stato della GPU NVIDIA: "absent", "suspended" o "active".
+    pub nvidia_power: String,
     pub mux_available: bool,
     /// Thermal target e Dynamic Boost regolabili.
     pub nv_limits_supported: bool,
@@ -297,6 +319,17 @@ pub struct GpuState {
     pub base_clock_offset: i32,
     pub memory_clock_offset: i32,
     pub offsets_supported: bool,
+    /// `None` = limite di potenza non regolabile.
+    pub power_limit: Option<GpuPowerLimit>,
+}
+
+/// Limite di potenza della GPU in watt.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuPowerLimit {
+    pub current: u32,
+    pub min: u32,
+    pub max: u32,
+    pub default: u32,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

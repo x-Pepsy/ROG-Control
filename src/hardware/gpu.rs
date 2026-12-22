@@ -1,14 +1,12 @@
-//! Modalità grafica (MUX e dGPU) e dati della GPU NVIDIA.
-
-use std::process::Command;
+//! Modalità grafica: MUX e attivazione della dGPU.
 
 use crate::config::DaemonConfig;
 use crate::error::{HwError, HwResult};
-use crate::nvml;
-use crate::protocol::{GpuState, NvLimits, NvidiaInfo};
+use crate::protocol::{GpuState, NvLimits};
 use crate::sysfs::Sys;
 
 use super::attrs;
+use super::nvidia::{Power, Sample};
 
 /// Modalità GPU effettiva. L'hardware ha sempre la precedenza sulla config:
 /// "optimized" è uno Standard scelto esplicitamente dall'utente.
@@ -22,11 +20,17 @@ fn mode_name(saved: Option<&str>, dgpu_disabled: bool, mux: Option<u8>) -> &'sta
     }
 }
 
-pub fn state(sys: &Sys, cfg: &DaemonConfig, nv_custom: Option<NvLimits>) -> GpuState {
+pub fn state(
+    sys: &Sys,
+    cfg: &DaemonConfig,
+    nv_custom: Option<NvLimits>,
+    power: Power,
+    sample: &Sample,
+) -> GpuState {
     let dgpu_disabled = attrs::DGPU_DISABLE.read_bool(sys);
     let mux_mode = attrs::GPU_MUX.read_num(sys);
-    let offsets = nvml::get_offsets();
-    let (base_clock_offset, memory_clock_offset) = offsets.unwrap_or_default();
+    // A GPU sospesa restano gli ultimi valori noti o quelli scelti.
+    let offsets = sample.offsets.or(cfg.gpu_offsets);
     GpuState {
         mode: mode_name(
             cfg.gpu_mode.as_deref(),
@@ -46,9 +50,11 @@ pub fn state(sys: &Sys, cfg: &DaemonConfig, nv_custom: Option<NvLimits>) -> GpuS
         mux_available: mux_mode.is_some(),
         nv_limits_supported: attrs::NV_TEMP.supported(sys) && attrs::NV_BOOST.supported(sys),
         nv_custom,
-        base_clock_offset,
-        memory_clock_offset,
-        offsets_supported: offsets.is_some(),
+        nvidia_power: power.name().to_string(),
+        base_clock_offset: offsets.unwrap_or_default().base,
+        memory_clock_offset: offsets.unwrap_or_default().memory,
+        offsets_supported: offsets.is_some() && power != Power::Absent,
+        power_limit: sample.limit.map(Into::into),
     }
 }
 
@@ -90,37 +96,6 @@ pub fn set_mode(sys: &Sys, mode: &str) -> HwResult<()> {
         })?;
     }
     Ok(())
-}
-
-pub fn nvidia_info() -> Option<NvidiaInfo> {
-    let output = Command::new("nvidia-smi")
-        .args([
-            "--query-gpu=name,temperature.gpu,utilization.gpu,power.draw,clocks.sm,clocks.mem,memory.used,memory.total,power.limit,power.max_limit",
-            "--format=csv,noheader,nounits",
-        ])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let parts: Vec<&str> = stdout.lines().next()?.split(',').map(str::trim).collect();
-    if parts.len() < 10 {
-        return None;
-    }
-    let num = |i: usize| parts[i].parse::<f32>().unwrap_or(0.0);
-    Some(NvidiaInfo {
-        name: parts[0].to_string(),
-        temp_c: num(1),
-        util_pct: num(2),
-        power_w: num(3),
-        clock_mhz: num(4),
-        mem_clock_mhz: num(5),
-        mem_used_mb: num(6),
-        mem_total_mb: num(7),
-        power_limit_w: num(8),
-        max_power_limit_w: num(9),
-    })
 }
 
 #[cfg(test)]

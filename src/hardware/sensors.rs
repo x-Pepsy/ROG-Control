@@ -33,9 +33,7 @@ pub fn system_info(sys: &Sys) -> SystemInfo {
         .unwrap_or(0.0);
 
     SystemInfo {
-        model: sys
-            .read("/sys/devices/virtual/dmi/id/product_name")
-            .unwrap_or_default(),
+        model: crate::device::model_name(sys),
         board: sys
             .read("/sys/devices/virtual/dmi/id/board_name")
             .unwrap_or_default(),
@@ -183,7 +181,7 @@ fn temp_label(module: &str, index: u32, explicit: Option<String>) -> String {
         (m, _) if m.starts_with("BAT") => "Batteria".into(),
         (m, _) if m.starts_with("mt79") || m.starts_with("iwlwifi") => "Wi-Fi".into(),
         (m, _) if m.starts_with("r8169") => "LAN".into(),
-        ("asusec", Some(l)) => format!("Scheda madre {l}"),
+        ("asusec", Some(l)) => format!("{l} (EC)"),
         (_, Some(l)) => l,
         (m, None) => m.to_string(),
     }

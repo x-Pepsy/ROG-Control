@@ -22,6 +22,8 @@ pub struct DaemonConfig {
     pub ppt: Option<PptLimits>,
     pub nv_limits: Option<NvLimits>,
     pub gpu_offsets: Option<GpuOffsets>,
+    /// Watt; `None` = limite predefinito della scheda.
+    pub gpu_power_limit: Option<u32>,
     /// Curve attive della pagina Ventole.
     pub fans: Vec<FanCurve>,
     pub cpu_boost: Option<bool>,
@@ -42,6 +44,7 @@ impl Default for DaemonConfig {
             ppt: None,
             nv_limits: None,
             gpu_offsets: None,
+            gpu_power_limit: None,
             fans: Vec::new(),
             cpu_boost: None,
             panel_overdrive: None,

@@ -8,6 +8,7 @@ mod aura;
 mod display;
 mod fans;
 mod gpu;
+mod nvidia;
 mod power;
 mod sensors;
 
@@ -17,17 +18,19 @@ use std::time::{Duration, Instant};
 use crate::config::{self, DaemonConfig};
 use crate::device;
 use crate::error::{HwError, HwResult, Report};
-use crate::nvml;
 use crate::protocol::*;
 use crate::store;
 use crate::sysfs::Sys;
 
+use nvidia::Nvidia;
 use power::Level;
 
 /// Dopo un cambio di alimentazione o un risveglio, un profilo cambiato da
 /// altri è quasi sempre opera di power-profiles-daemon o simili, non
 /// dell'utente: in questa finestra si ripristina la modalità scelta.
 const GRACE: Duration = Duration::from_secs(10);
+/// Ogni quanto verificare che il driver NVIDIA non sia stato ricaricato.
+const NVIDIA_CHECK: Duration = Duration::from_secs(60);
 /// Scarto minimo tra i due orologi per riconoscere una sospensione.
 const SUSPEND_THRESHOLD: Duration = Duration::from_secs(1);
 
@@ -49,7 +52,8 @@ pub enum Domain {
     /// Profilo, PPT, limiti NVIDIA e ventole: condividono gli stessi registri.
     Power,
     Charge,
-    GpuOffsets,
+    /// Offset e limite di potenza della GPU NVIDIA.
+    GpuClocks,
     Toggles,
     Aura,
 }
@@ -58,7 +62,7 @@ impl Domain {
     pub const ALL: [Domain; 5] = [
         Domain::Power,
         Domain::Charge,
-        Domain::GpuOffsets,
+        Domain::GpuClocks,
         Domain::Toggles,
         Domain::Aura,
     ];
@@ -104,6 +108,9 @@ pub struct Hardware {
     config: DaemonConfig,
     aura: Option<AuraState>,
     limits: DeviceLimits,
+    nvidia: Nvidia,
+    /// Prossimo controllo della sessione NVIDIA.
+    nvidia_check: Instant,
     cpu_prev: Option<(u64, u64)>,
     ac: bool,
     /// Ultimo profilo scritto o accettato dal demone.
@@ -151,6 +158,8 @@ impl Hardware {
         });
         let mut hw = Self {
             limits: device::detect(&sys),
+            nvidia: Nvidia::default(),
+            nvidia_check: clock.now,
             cpu_prev: sensors::cpu_times(&sys),
             ac: power::ac_online(&sys),
             expected_profile: power::current_profile(&sys),
@@ -176,16 +185,16 @@ impl Hardware {
             }
             result.is_ok()
         }
-        let cfg = &mut self.config;
+        let (sys, cfg) = (&self.sys, &mut self.config);
         cfg.fans
-            .retain(|f| keep("curva ventola", fans::validate_all(std::slice::from_ref(f))));
+            .retain(|f| keep("curva ventola", fans::check(sys, f)));
         cfg.ppt = cfg.ppt.filter(|p| keep("PPT", check_ppt(p)));
         cfg.charge_limit = cfg
             .charge_limit
             .filter(|v| keep("limite di ricarica", check_charge(*v)));
         for m in [&mut cfg.manual_ac, &mut cfg.manual_battery] {
             m.fans
-                .retain(|f| keep("curva manuale", fans::validate_all(std::slice::from_ref(f))));
+                .retain(|f| keep("curva manuale", fans::check(sys, f)));
             m.ppt = m.ppt.filter(|p| keep("PPT manuale", check_ppt(p)));
         }
     }
@@ -210,14 +219,10 @@ impl Hardware {
                         .charge_limit
                         .map(|v| power::set_charge_limit(&hw.sys, v))
                 }),
-                Domain::GpuOffsets => self.restore_one("offset GPU", |hw| {
-                    hw.config
-                        .gpu_offsets
-                        .map(|o| nvml::set_offsets(o.base, o.memory).map_err(HwError::Failed))
-                }),
+                Domain::GpuClocks => self.restore_gpu_clocks(),
                 Domain::Toggles => self.restore_toggles(),
                 Domain::Aura => self.restore_one("Aura", |hw| {
-                    hw.aura.as_ref().map(|a| aura::apply_aura(&hw.sys, a))
+                    hw.aura.as_ref().map(|a| aura::restore(&hw.sys, a))
                 }),
             };
             if !report.is_complete() {
@@ -232,6 +237,26 @@ impl Hardware {
         let mut report = Report::default();
         if let Some(result) = apply(self) {
             report.add(name, result);
+        }
+        report
+    }
+
+    /// Offset o limite scelti dall'utente: il driver li dimentica quando si
+    /// chiude l'ultima sessione, quindi la nostra resta aperta.
+    fn has_gpu_settings(&self) -> bool {
+        self.config.gpu_offsets.is_some() || self.config.gpu_power_limit.is_some()
+    }
+
+    fn restore_gpu_clocks(&mut self) -> Report {
+        let mut report = Report::default();
+        if attrs::DGPU_DISABLE.read_bool(&self.sys) == Some(true) {
+            return report;
+        }
+        if let Some(offsets) = self.config.gpu_offsets {
+            report.add("offset GPU", self.nvidia.set_offsets(&self.sys, offsets));
+        }
+        if let Some(watts) = self.config.gpu_power_limit {
+            report.add("potenza GPU", self.nvidia.set_limit(&self.sys, Some(watts)));
         }
         report
     }
@@ -280,13 +305,28 @@ impl Hardware {
 
         let current = power::current_profile(&self.sys);
         if current == self.expected_profile {
-            return Vec::new();
+            return self.tick_nvidia(clock.now);
         }
         let in_grace = self.grace_until.is_some_and(|t| clock.now < t);
         if !in_grace {
             self.adopt_external_profile(current.as_deref());
         }
         vec![Domain::Power]
+    }
+
+    fn tick_nvidia(&mut self, now: Instant) -> Vec<Domain> {
+        let keep_open = self.has_gpu_settings();
+        self.nvidia.idle(now, keep_open);
+        if !keep_open || now < self.nvidia_check {
+            return Vec::new();
+        }
+        self.nvidia_check = now + NVIDIA_CHECK;
+        self.nvidia.sample(&self.sys, now, true);
+        if self.nvidia.needs_restore() {
+            eprintln!("driver NVIDIA riavviato: riapplico le impostazioni della GPU");
+            return vec![Domain::GpuClocks];
+        }
+        Vec::new()
     }
 
     /// L'utente ha cambiato profilo fuori da ROG Control (Fn+F5, desktop):
@@ -393,7 +433,10 @@ impl Hardware {
     }
 
     pub fn save_manual_profile(&mut self, source: &str, profile: ManualProfile) -> HwResult<()> {
-        fans::validate_all(&profile.fans)?;
+        profile
+            .fans
+            .iter()
+            .try_for_each(|f| fans::check(&self.sys, f))?;
         let profile = ManualProfile {
             ppt: profile.ppt.map(|p| self.checked_ppt(p)).transpose()?,
             nv: profile.nv.map(|n| self.clamped_nv(n)),
@@ -425,14 +468,17 @@ impl Hardware {
         points: Vec<CurvePoint>,
         enabled: bool,
     ) -> HwResult<()> {
-        if !fans::states(&self.sys)
-            .iter()
-            .any(|f| f.fan == fan && f.controllable)
-        {
+        if !self.fans().iter().any(|f| f.fan == fan && f.controllable) {
             return Err(HwError::unsupported(format!("controllo ventola {fan}")));
         }
         if enabled {
-            fans::validate(&points, fans::POINTS)?;
+            fans::check(
+                &self.sys,
+                &FanCurve {
+                    fan,
+                    points: points.clone(),
+                },
+            )?;
         } else {
             self.fans_applied = true;
         }
@@ -486,12 +532,20 @@ impl Hardware {
             base: offsets.base.clamp(base.min, base.max),
             memory: offsets.memory.clamp(mem.min, mem.max),
         };
-        nvml::set_offsets(offsets.base, offsets.memory).map_err(HwError::Failed)?;
+        self.nvidia.set_offsets(&self.sys, offsets)?;
         self.config.gpu_offsets = (offsets != GpuOffsets::default()).then_some(offsets);
         self.save()
     }
 
+    pub fn set_gpu_power_limit(&mut self, watts: Option<u32>) -> HwResult<()> {
+        self.nvidia.set_limit(&self.sys, watts)?;
+        self.config.gpu_power_limit = watts;
+        self.save()
+    }
+
     pub fn set_gpu_mode(&mut self, mode: &str) -> HwResult<()> {
+        // Una sessione aperta terrebbe in uso la dGPU da spegnere.
+        self.nvidia.release();
         gpu::set_mode(&self.sys, mode)?;
         self.config.gpu_mode = Some(mode.to_string());
         self.save()
@@ -534,8 +588,7 @@ impl Hardware {
     }
 
     pub fn set_aura(&mut self, aura: AuraState) -> HwResult<()> {
-        aura::validate(&aura)?;
-        aura::apply_aura(&self.sys, &aura)?;
+        aura::apply(&self.sys, &aura)?;
         let path = self.sys.path(AURA_STATE_PATH);
         store::save(&path, &aura).map_err(|e| HwError::io(&path, e))?;
         self.aura = Some(aura);
@@ -543,6 +596,16 @@ impl Hardware {
     }
 
     // --- Lettura ----------------------------------------------------------------
+
+    fn fans(&self) -> Vec<FanState> {
+        let mut fans = fans::states(&self.sys, self.config.active(self.ac).0);
+        for fan in &mut fans {
+            if let Some(label) = self.limits.fan_labels.get(&fan.fan) {
+                fan.label = label.clone();
+            }
+        }
+        fans
+    }
 
     fn operating_mode(&self, profile: &ProfileState) -> String {
         if self.config.manual_enabled {
@@ -557,7 +620,13 @@ impl Hardware {
     }
 
     pub fn state(&mut self) -> State {
+        let keep_open = self.has_gpu_settings();
+        let nvidia = self
+            .nvidia
+            .sample(&self.sys, Instant::now(), keep_open)
+            .clone();
         let sys = &self.sys;
+        let aura_device = aura::find(sys).map(|(kind, _)| aura::describe(kind));
         let (_, ppt, nv) = self.config.active(self.ac);
         let profile = power::profile(sys);
         let cpu_now = sensors::cpu_times(sys);
@@ -577,12 +646,15 @@ impl Hardware {
             storage: sensors::storage_state(),
             ac_online: self.ac,
             keyboard: display::keyboard(sys),
-            aura: aura::find_hidraw(sys).map(|_| self.aura.clone().unwrap_or_default()),
-            fans: fans::states(sys),
+            aura: aura_device
+                .as_ref()
+                .map(|_| self.aura.clone().unwrap_or_default()),
+            aura_device,
+            fans: self.fans(),
             operating_mode: self.operating_mode(&profile),
             profile,
             battery: power::battery(sys),
-            gpu: gpu::state(sys, &self.config, nv),
+            gpu: gpu::state(sys, &self.config, nv, nvidia::power(sys), &nvidia),
             ppt: PptState { custom: ppt },
             manual: ManualState {
                 enabled: self.config.manual_enabled,
@@ -593,7 +665,7 @@ impl Hardware {
             limits: self.limits.clone(),
             backlight: display::backlight(sys),
             temps: sensors::temps(sys),
-            nvidia: gpu::nvidia_info(),
+            nvidia: nvidia.info,
         }
     }
 }

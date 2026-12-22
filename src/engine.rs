@@ -144,6 +144,7 @@ fn execute(hw: &mut Hardware, command: Command) -> HwResult<()> {
         Command::SetPpt { limits } => hw.set_ppt(limits),
         Command::SetNvLimits { limits } => hw.set_nv_limits(limits),
         Command::SetGpuOffsets { offsets } => hw.set_gpu_offsets(offsets),
+        Command::SetGpuPowerLimit { watts } => hw.set_gpu_power_limit(watts),
         Command::SaveManualProfile { source, profile } => hw.save_manual_profile(&source, profile),
         Command::SetManualEnabled { enabled } => hw.set_manual_enabled(enabled),
         Command::SetChargeLimit { value } => hw.set_charge_limit(value),

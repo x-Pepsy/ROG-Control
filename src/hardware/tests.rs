@@ -193,7 +193,7 @@ fn manual_profile_survives_reboot_and_retries() {
     hw.set_operating_mode("manual").unwrap();
 
     let mut hw = boot(&r);
-    hw.restore(&[Domain::Power, Domain::GpuOffsets]);
+    hw.restore(&[Domain::Power, Domain::GpuClocks]);
     assert_eq!(wmi(&r, "nv_temp_target"), "87");
     assert_eq!(wmi(&r, "nv_dynamic_boost"), "25");
     assert_eq!(wmi(&r, "ppt_pl1_spl"), "60");
@@ -402,7 +402,7 @@ fn gpu_mode_steps_respect_kernel_order() {
             (mux.into(), off.into()),
             "{mode}"
         );
-        assert_eq!(gpu::state(&hw.sys, &hw.config, None).mode, mode);
+        assert_eq!(hw.state().gpu.mode, mode);
     }
 }
 
@@ -433,4 +433,170 @@ fn changes_in_manual_mode_edit_the_active_profile() {
     assert_eq!(hw.config.manual_ac.ppt, Some(ppt));
     assert_eq!(hw.config.ppt, None);
     assert_eq!(hw.state().ppt.custom, Some(ppt));
+}
+
+const EPP: &str = "/sys/devices/system/cpu/cpufreq/policy0/energy_performance_preference";
+const NCT: &str = "/sys/class/hwmon/hwmon3";
+const NVIDIA: &str = "/sys/bus/pci/devices/0000:01:00.0";
+
+/// PC con scheda madre ASUS TUF GAMING X670E-PLUS WIFI e GPU NVIDIA.
+fn desktop() -> TempRoot {
+    let r = TempRoot::new();
+    r.put(
+        "/sys/devices/virtual/dmi/id/product_name",
+        "System Product Name",
+    )
+    .put(
+        "/sys/devices/virtual/dmi/id/board_name",
+        "TUF GAMING X670E-PLUS WIFI",
+    )
+    .put(
+        "/sys/devices/virtual/dmi/id/board_vendor",
+        "ASUSTeK COMPUTER INC.",
+    )
+    .put(
+        "/etc/rog-control/device.json",
+        r#"{ "fan_labels": { "2": "CPU" } }"#,
+    )
+    .put(EPP, "balance_performance")
+    .put(
+        "/sys/devices/system/cpu/cpufreq/policy0/scaling_governor",
+        "powersave",
+    )
+    .put("/sys/class/hwmon/hwmon2/name", "asusec")
+    .put("/sys/class/hwmon/hwmon2/fan1_input", "1200")
+    .put("/sys/class/hwmon/hwmon2/fan1_label", "CPU_Opt")
+    .put(&format!("{NCT}/name"), "nct6799")
+    .put(&format!("{NVIDIA}/vendor"), "0x10de")
+    .put(&format!("{NVIDIA}/class"), "0x030000")
+    .put(&format!("{NVIDIA}/power/control"), "on")
+    .put(&format!("{NVIDIA}/power/runtime_status"), "active");
+    for fan in 1..=2 {
+        r.put(&format!("{NCT}/fan{fan}_input"), "800");
+        r.put(&format!("{NCT}/pwm{fan}_enable"), "5");
+        for (i, pwm) in [70, 100, 160, 255, 255].iter().enumerate() {
+            r.put(
+                &format!("{NCT}/pwm{fan}_auto_point{}_pwm", i + 1),
+                &pwm.to_string(),
+            );
+            r.put(
+                &format!("{NCT}/pwm{fan}_auto_point{}_temp", i + 1),
+                &format!("{}000", 40 + i * 12),
+            );
+        }
+    }
+    r
+}
+
+fn boot_desktop(r: &TempRoot) -> Hardware {
+    let mut hw = Hardware::new(Sys::new(r.path()), clock(0, 0));
+    hw.nvidia = Nvidia::with_nvml(crate::nvml::fake::nvml());
+    assert_eq!(hw.restore(&Domain::ALL), []);
+    hw
+}
+
+#[test]
+fn desktop_state_shows_only_what_exists() {
+    let r = desktop();
+    let state = boot_desktop(&r).state();
+    assert_eq!(state.system.model, "TUF GAMING X670E-PLUS WIFI");
+    assert!(state.ac_online);
+    assert!(state.battery.is_none() && state.keyboard.is_none() && state.backlight.is_none());
+    assert!(!state.limits.ppt_supported && !state.gpu.nv_limits_supported);
+    assert!(!state.gpu.mux_available && !state.gpu.dgpu_available);
+    assert_eq!(state.operating_mode, "windows");
+    let labels: Vec<_> = state
+        .fans
+        .iter()
+        .map(|f| (f.label.as_str(), f.controllable))
+        .collect();
+    assert_eq!(
+        labels,
+        [("Ventola 1", true), ("CPU", true), ("CPU_Opt", false)]
+    );
+    assert_eq!(state.nvidia.unwrap().temp_c, 55.0);
+    assert_eq!(state.gpu.power_limit.unwrap().default, 160);
+}
+
+#[test]
+fn desktop_settings_survive_a_restart() {
+    let r = desktop();
+    let quiet: Vec<CurvePoint> = [(45, 60), (60, 90), (70, 140), (80, 255)]
+        .iter()
+        .map(|&(temp, pwm)| CurvePoint { temp, pwm })
+        .collect();
+    let mut hw = boot_desktop(&r);
+    hw.set_operating_mode("silent").unwrap();
+    hw.set_fan_curve(2, quiet, true).unwrap();
+    hw.set_gpu_power_limit(Some(130)).unwrap();
+    hw.set_gpu_offsets(GpuOffsets {
+        base: 90,
+        memory: 200,
+    })
+    .unwrap();
+    assert_eq!(r.get(EPP), "balance_power");
+    drop(hw);
+
+    r.put(EPP, "performance");
+    crate::nvml::fake::driver(|d| (d.core, d.mem, d.limit_mw) = (0, 0, 160_000));
+    let mut hw = boot_desktop(&r);
+    assert_eq!(r.get(EPP), "balance_power");
+    assert_eq!(r.get(&format!("{NCT}/pwm2_auto_point1_pwm")), "60");
+    let state = hw.state();
+    assert_eq!(
+        (state.gpu.base_clock_offset, state.gpu.memory_clock_offset),
+        (90, 200)
+    );
+    assert_eq!(state.gpu.power_limit.unwrap().current, 130);
+
+    hw.set_fan_curve(2, Vec::new(), false).unwrap();
+    assert_eq!(
+        r.get(&format!("{NCT}/pwm2_auto_point1_pwm")),
+        "70",
+        "curva del BIOS"
+    );
+    assert!(
+        hw.set_fan_curve(1, curve(1), true).is_err(),
+        "8 punti su un chip da 4"
+    );
+}
+
+#[test]
+fn nvidia_driver_reload_restores_the_offsets() {
+    use crate::nvml::fake::driver;
+    let r = desktop();
+    let mut hw = boot_desktop(&r);
+    hw.set_gpu_offsets(GpuOffsets {
+        base: 90,
+        memory: 0,
+    })
+    .unwrap();
+    driver(|d| (d.error, d.core) = (9, 0)); // driver scaricato
+    assert_eq!(hw.tick(clock(60, 0)), []);
+    driver(|d| d.error = 0);
+    assert_eq!(hw.tick(clock(120, 0)), [Domain::GpuClocks]);
+    assert_eq!(hw.restore(&[Domain::GpuClocks]), []);
+    assert_eq!(driver(|d| d.core), 90);
+    assert_eq!(hw.tick(clock(180, 0)), []);
+}
+
+#[test]
+fn eco_mode_closes_the_nvidia_session_first() {
+    use crate::nvml::fake::driver;
+    let r = laptop();
+    r.put(&format!("{NVIDIA}/vendor"), "0x10de")
+        .put(&format!("{NVIDIA}/class"), "0x030000")
+        .put(&format!("{NVIDIA}/power/control"), "on");
+    let mut hw = boot(&r);
+    hw.nvidia = Nvidia::with_nvml(crate::nvml::fake::nvml());
+    hw.set_gpu_offsets(GpuOffsets {
+        base: 50,
+        memory: 0,
+    })
+    .unwrap();
+    assert_eq!(driver(|d| d.open), 1);
+    hw.set_gpu_mode("eco").unwrap();
+    assert_eq!(driver(|d| d.open), 0);
+    // Finché è spenta non si ritenta all'infinito.
+    assert_eq!(hw.restore(&[Domain::GpuClocks]), []);
 }

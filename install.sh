@@ -34,6 +34,18 @@ fi
 echo "==> Installazione unit systemd"
 $SUDO install -Dm644 packaging/rog-control-daemon.service /etc/systemd/system/rog-control-daemon.service
 
+# Sulle schede madri desktop ASUS ventole e temperature passano dal chip Nuvoton,
+# il cui driver non viene caricato da solo.
+vendor="$(cat /sys/class/dmi/id/board_vendor 2>/dev/null || true)"
+if [[ "$vendor" == ASUS* ]] && ! compgen -G "/sys/class/power_supply/BAT*" >/dev/null; then
+    echo "==> Driver sensori della scheda madre (nct6775)"
+    if $SUDO modprobe nct6775 2>/dev/null; then
+        echo nct6775 | $SUDO tee /etc/modules-load.d/rog-control.conf >/dev/null
+    else
+        echo "    chip non riconosciuto dal kernel: controllo ventole non disponibile"
+    fi
+fi
+
 echo "==> Installazione voce di menu e icona"
 $SUDO install -Dm644 packaging/rog-control.desktop /usr/share/applications/rog-control.desktop
 for size in 16 24 32 48 64 128 256 512; do

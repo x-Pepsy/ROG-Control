@@ -2,6 +2,8 @@
 //! i ROG Strix. Il profilo viene scelto dal DMI e può essere sovrascritto con
 //! `/etc/rog-control/device.json`.
 
+use std::collections::BTreeMap;
+
 use serde::Deserialize;
 
 use crate::hardware::attrs;
@@ -12,6 +14,17 @@ const OVERRIDE: &str = "/etc/rog-control/device.json";
 
 fn valid_range(r: ValueRange, max_limit: i32) -> bool {
     r.min >= 0 && r.max >= r.min && r.max <= max_limit
+}
+
+/// Nome del modello. Sui PC assemblati `product_name` contiene un testo
+/// generico: vale quello della scheda madre.
+pub fn model_name(sys: &Sys) -> String {
+    let (product, board) = dmi(sys);
+    if product.is_empty() || product == "System Product Name" {
+        board
+    } else {
+        product
+    }
 }
 
 fn dmi(sys: &Sys) -> (String, String) {
@@ -38,6 +51,7 @@ fn builtin_g713rm(sys: &Sys) -> DeviceLimits {
         gpu_boost: ValueRange { min: 5, max: 25 },
         gpu_base: ValueRange { min: 0, max: 200 },
         gpu_mem: ValueRange { min: 0, max: 300 },
+        fan_labels: BTreeMap::new(),
     }
 }
 
@@ -65,6 +79,7 @@ fn generic(sys: &Sys, profile: &str) -> DeviceLimits {
             .unwrap_or(ValueRange { min: 5, max: 25 }),
         gpu_base: ValueRange { min: 0, max: 200 },
         gpu_mem: ValueRange { min: 0, max: 300 },
+        fan_labels: BTreeMap::new(),
     }
 }
 
@@ -85,6 +100,8 @@ struct DeviceOverride {
     gpu_boost: Option<ValueRange>,
     gpu_base: Option<ValueRange>,
     gpu_mem: Option<ValueRange>,
+    /// Nomi delle ventole per numero, per esempio `{ "2": "CPU" }`.
+    fan_labels: BTreeMap<u8, String>,
 }
 
 fn apply_override(sys: &Sys, base: DeviceLimits, text: &str) -> Result<DeviceLimits, String> {
@@ -116,6 +133,7 @@ fn apply_override(sys: &Sys, base: DeviceLimits, text: &str) -> Result<DeviceLim
         gpu_boost: pick("gpu_boost", o.gpu_boost, base.gpu_boost, 100)?,
         gpu_base: pick("gpu_base", o.gpu_base, base.gpu_base, 1000)?,
         gpu_mem: pick("gpu_mem", o.gpu_mem, base.gpu_mem, 2000)?,
+        fan_labels: o.fan_labels,
     })
 }
 
@@ -125,12 +143,8 @@ fn detect_model(sys: &Sys) -> DeviceLimits {
     if joined.contains("G713RM") {
         return builtin_g713rm(sys);
     }
-    let name = if product.is_empty() {
-        "ASUS ROG".to_string()
-    } else {
-        product
-    };
-    generic(sys, &name)
+    let name = model_name(sys);
+    generic(sys, if name.is_empty() { "ASUS" } else { &name })
 }
 
 pub fn detect(sys: &Sys) -> DeviceLimits {

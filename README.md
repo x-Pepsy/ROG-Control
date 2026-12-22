@@ -1,9 +1,20 @@
 # ROG Control
 
-Rust (egui) application + root daemon for controlling ASUS ROG laptop hardware.
-Designed and verified on a **ROG Strix G713RM** (G17 2022, AMD Ryzen 7 6800H + RTX 3060),
-but it relies on standard interfaces (`asus-wmi`, `asus-armoury`, `asus_custom_fan_curve`,
-ACPI, hidraw), so it works on many ROG/Strix models.
+Rust (egui) application + root daemon for controlling ASUS hardware: ROG/TUF laptops
+and desktop motherboards. It relies on standard Linux interfaces and enables only what
+the machine really offers.
+
+| | ROG Strix G713RM (laptop) | TUF GAMING X670E-PLUS WIFI (desktop) |
+|---|---|---|
+| Status | designed and used on it; current version to be re-verified | written from kernel and protocol documentation, not yet tested on hardware |
+| Operating modes | ACPI `platform_profile` | CPU energy preference (EPP) |
+| Fans | `asus_custom_fan_curve`, 8 points | Nuvoton `nct6775`, 4 points |
+| CPU / Dynamic Boost limits | `asus-armoury` or `asus-nb-wmi` | not available |
+| NVIDIA clock offsets, power limit | NVML (power limit depends on the GPU) | NVML |
+| Aura | keyboard | motherboard LEDs and RGB/ARGB headers |
+| Battery, MUX, brightness | yes | not present |
+
+See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) for the checks to run on real hardware.
 
 ![ROG Control](docs/screenshot.png)
 
@@ -103,8 +114,13 @@ PPT and GPU limits are **device-specific**. ROG Control detects the model from D
   - GPU thermal target 75–87 °C, Dynamic Boost 5–25 W
   - Base clock offset 0–200 MHz, memory clock offset 0–300 MHz
 - Other ASUS ROG models use a **generic profile**. PPT ranges are read from
-  `asus-armoury` when the firmware exposes them; GPU limits use conservative
-  defaults and the UI shows a warning.
+  `asus-armoury` when the firmware exposes them; GPU limits use the ranges
+  enforced by the kernel.
+- On other models CPU limits stay disabled when the firmware does not declare its
+  ranges: a value that is right for one laptop can be wrong for another.
+- `fan_labels` in `device.json` names the fans by number, for example
+  `"fan_labels": { "2": "CPU" }`. Useful on desktop boards, where the chip does not
+  know what is plugged into each header.
 - You can override the limits per model with `/etc/rog-control/device.json`
   (see `packaging/device.json.example`). The active profile and its source
   (`builtin`, `generic`, `config`) are shown in the UI.
@@ -153,7 +169,7 @@ backup is used. Configurations from version 1 are converted automatically.
 - The Aura effect cannot be read back from the controller (the 0x5e handshake
   returns invalid data). The last applied effect is therefore saved to
   `/var/lib/rog-control/aura.json`, shown by the GUI and reapplied by the daemon
-  at startup (with a few retries, since the controller is a USB device).
+  at startup and after resume.
 - Aura packets are the same ones used by `asusctl`: `5d b3` (effect), `5d b5`
   (set), `5d b4` (apply), sent as 64-byte reports.
 - The `asus-armoury` PPT attributes return `ENODEV` on this board, but SPL, SPPT
@@ -164,6 +180,17 @@ backup is used. Configurations from version 1 are converted automatically.
   temperature/PWM points. Manual profiles are stored in
   `/var/lib/rog-control/config.json`.
 - The charge limit is stored in the same config and restored when the daemon starts.
+- Fan curves are refused when they are unsafe: at least 20% at 80 °C and 40% at 90 °C.
+  On desktop boards no point can go below 20%, because a header may power a pump, and
+  the critical point set by the BIOS is never changed. "Auto" restores the BIOS curve.
+- A suspended NVIDIA GPU is never woken up to read its sensors. When the GPU is allowed
+  to sleep it is read every 20 seconds and the NVML session is closed in between. With
+  active clock offsets or a power limit the session stays open, because the driver
+  forgets them when the last client disconnects.
+- Desktop Aura effects are stored in the controller itself, so the daemon does not
+  rewrite them at every boot.
+- `rog-control-daemon --probe` prints everything that is detected, without changing
+  any setting.
 - NVIDIA clock offsets are applied through NVML (`libnvidia-ml`), so they do not
   require Coolbits or an X11 session. They reset on driver reload and are
   reapplied by the daemon from `/var/lib/rog-control/config.json`.
