@@ -15,7 +15,9 @@ fn read_opt(path: &str) -> Option<String> {
 }
 
 fn fw_num(attr: &str, field: &str) -> Option<i32> {
-    read_opt(&format!("{FW_ATTRS}/{attr}/{field}"))?.parse().ok()
+    read_opt(&format!("{FW_ATTRS}/{attr}/{field}"))?
+        .parse()
+        .ok()
 }
 
 fn range_from_fw(attr: &str) -> Option<ValueRange> {
@@ -58,8 +60,8 @@ fn generic(profile: &str) -> DeviceLimits {
     let spl = range_from_fw("ppt_pl1_spl");
     let sppt = range_from_fw("ppt_pl2_sppt");
     let fppt = range_from_fw("ppt_pl3_fppt");
-    let fppt_supported = fppt.is_some()
-        || std::path::Path::new(&format!("{WMI}/ppt_fppt")).exists();
+    let fppt_supported =
+        fppt.is_some() || std::path::Path::new(&format!("{WMI}/ppt_fppt")).exists();
 
     DeviceLimits {
         profile: format!("{profile} (profilo generico)"),
@@ -112,6 +114,10 @@ pub fn detect() -> DeviceLimits {
     if joined.contains("G713RM") {
         return builtin_g713rm();
     }
-    let name = if product.is_empty() { "ASUS ROG".to_string() } else { product };
+    let name = if product.is_empty() {
+        "ASUS ROG".to_string()
+    } else {
+        product
+    };
     generic(&name)
 }

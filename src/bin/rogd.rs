@@ -48,23 +48,31 @@ fn handle_command(hw: &mut Hardware, command: Command) -> HwResult<()> {
     match command {
         Command::State => Ok(()),
         Command::SetKbdBrightness { value } => hw.set_kbd_brightness(value),
-        Command::SetAura { mode, colour1, colour2, speed, direction } => {
-            hw.set_aura(mode, colour1, colour2, speed, direction)
-        }
+        Command::SetAura {
+            mode,
+            colour1,
+            colour2,
+            speed,
+            direction,
+        } => hw.set_aura(mode, colour1, colour2, speed, direction),
         Command::SetDisplayBrightness { value } => hw.set_display_brightness(value),
-        Command::SetFanCurve { fan, points, enabled } => {
-            hw.set_fan_curve(fan, &points, enabled)
-        }
+        Command::SetFanCurve {
+            fan,
+            points,
+            enabled,
+        } => hw.set_fan_curve(fan, &points, enabled),
         Command::SetProfile { profile } => hw.set_profile(&profile),
         Command::SetOperatingMode { mode } => hw.set_operating_mode(&mode),
         Command::SetGpuMode { mode } => hw.set_gpu_mode(&mode),
         Command::SetPpt { spl, sppt, fppt } => hw.set_ppt(spl, sppt, fppt),
-        Command::SetNvLimits { temp_target, dynamic_boost } => {
-            hw.set_nv_limits(temp_target, dynamic_boost)
-        }
-        Command::SetGpuOffsets { base_clock, memory_clock } => {
-            hw.set_gpu_offsets(base_clock, memory_clock)
-        }
+        Command::SetNvLimits {
+            temp_target,
+            dynamic_boost,
+        } => hw.set_nv_limits(temp_target, dynamic_boost),
+        Command::SetGpuOffsets {
+            base_clock,
+            memory_clock,
+        } => hw.set_gpu_offsets(base_clock, memory_clock),
         Command::SaveManualProfile {
             source,
             cpu,
@@ -194,7 +202,10 @@ fn main() {
         }
     };
 
-    eprintln!("rog-control-daemon {} in ascolto su {}", DAEMON_VERSION, SOCKET_PATH);
+    eprintln!(
+        "rog-control-daemon {} in ascolto su {}",
+        DAEMON_VERSION, SOCKET_PATH
+    );
     let mut hw = Hardware::new();
     spawn_power_monitor();
     spawn_boot_retry();

@@ -5,9 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use eframe::egui;
-use egui::{
-    Align2, Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, TextStyle,
-};
+use egui::{Align2, Color32, CornerRadius, FontId, Frame, Margin, RichText, Stroke, TextStyle};
 use serde::{Deserialize, Serialize};
 
 use rog_control::protocol::*;
@@ -52,8 +50,8 @@ fn rpc(command: Command) -> Result<State, String> {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let request = Request { id, command };
 
-    let mut stream = UnixStream::connect(SOCKET_PATH)
-        .map_err(|e| format!("demone non raggiungibile ({e})"))?;
+    let mut stream =
+        UnixStream::connect(SOCKET_PATH).map_err(|e| format!("demone non raggiungibile ({e})"))?;
     stream
         .set_read_timeout(Some(Duration::from_secs(15)))
         .map_err(|e| e.to_string())?;
@@ -72,9 +70,13 @@ fn rpc(command: Command) -> Result<State, String> {
     let response: Response =
         serde_json::from_str(line.trim()).map_err(|e| format!("risposta non valida: {e}"))?;
     if !response.ok {
-        return Err(response.error.unwrap_or_else(|| "errore sconosciuto".to_string()));
+        return Err(response
+            .error
+            .unwrap_or_else(|| "errore sconosciuto".to_string()));
     }
-    response.state.ok_or_else(|| "risposta senza stato".to_string())
+    response
+        .state
+        .ok_or_else(|| "risposta senza stato".to_string())
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -110,7 +112,10 @@ struct FanDraft {
 
 impl FanDraft {
     fn from_points(points: &[CurvePoint]) -> Self {
-        let mut d = Self { temps: [40, 50, 60, 70, 78, 84, 90, 96], pct: [0, 25, 40, 55, 70, 80, 90, 100] };
+        let mut d = Self {
+            temps: [40, 50, 60, 70, 78, 84, 90, 96],
+            pct: [0, 25, 40, 55, 70, 80, 90, 100],
+        };
         for (i, p) in points.iter().take(8).enumerate() {
             d.temps[i] = p.temp;
             d.pct[i] = pwm_to_pct(p.pwm);
@@ -122,17 +127,26 @@ impl FanDraft {
         self.temps
             .iter()
             .zip(self.pct.iter())
-            .map(|(&temp, &pct)| CurvePoint { temp, pwm: pct_to_pwm(pct) })
+            .map(|(&temp, &pct)| CurvePoint {
+                temp,
+                pwm: pct_to_pwm(pct),
+            })
             .collect()
     }
 
     fn validate(&self) -> Result<(), String> {
         for i in 1..8 {
             if self.temps[i] < self.temps[i - 1] {
-                return Err(format!("punto {}: la temperatura deve essere >= del precedente", i + 1));
+                return Err(format!(
+                    "punto {}: la temperatura deve essere >= del precedente",
+                    i + 1
+                ));
             }
             if self.pct[i] < self.pct[i - 1] {
-                return Err(format!("punto {}: la percentuale deve essere >= della precedente", i + 1));
+                return Err(format!(
+                    "punto {}: la percentuale deve essere >= della precedente",
+                    i + 1
+                ));
             }
         }
         Ok(())
@@ -149,7 +163,11 @@ struct SessionConfig {
 
 impl Default for SessionConfig {
     fn default() -> Self {
-        Self { screen_saver: false, touchpad_enabled: true, win_key_enabled: true }
+        Self {
+            screen_saver: false,
+            touchpad_enabled: true,
+            win_key_enabled: true,
+        }
     }
 }
 
@@ -229,7 +247,12 @@ fn set_touchpad(enabled: bool) -> Result<(), String> {
     let id = touchpad_id().ok_or_else(|| "touchpad non trovato".to_string())?;
     run_cmd(
         "xinput",
-        &["set-prop", &id, "Device Enabled", if enabled { "1" } else { "0" }],
+        &[
+            "set-prop",
+            &id,
+            "Device Enabled",
+            if enabled { "1" } else { "0" },
+        ],
     )
     .map(|_| ())
 }
@@ -284,7 +307,9 @@ fn display_info() -> Option<DisplayInfo> {
             continue;
         }
         let mut tokens = line.split_whitespace();
-        let Some(mode_token) = tokens.next() else { continue };
+        let Some(mode_token) = tokens.next() else {
+            continue;
+        };
         let mut line_is_current = false;
         for token in tokens {
             let is_current = token.contains('*');
@@ -308,7 +333,13 @@ fn display_info() -> Option<DisplayInfo> {
     }
     let min = rates.iter().cloned().fold(f32::INFINITY, f32::min);
     let max = rates.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-    Some(DisplayInfo { output, mode, current, min, max })
+    Some(DisplayInfo {
+        output,
+        mode,
+        current,
+        min,
+        max,
+    })
 }
 
 fn set_refresh(info: &DisplayInfo, rate: f32) -> Result<(), String> {
@@ -383,10 +414,7 @@ impl App {
             aura_speed: 1,
             aura_dir: 0,
             kbd_brightness: 3,
-            fans: [
-                FanDraft::from_points(&[]),
-                FanDraft::from_points(&[]),
-            ],
+            fans: [FanDraft::from_points(&[]), FanDraft::from_points(&[])],
             charge_limit: 100,
             display_brightness: 100,
             ppt_spl: 5,
@@ -438,7 +466,9 @@ impl App {
     }
 
     fn sync_drafts(&mut self) {
-        let Some(state) = self.state.clone() else { return };
+        let Some(state) = self.state.clone() else {
+            return;
+        };
         self.aura_mode = state.aura.mode;
         self.aura_c1 = state.aura.colour1;
         self.aura_c2 = state.aura.colour2;
@@ -468,7 +498,9 @@ impl App {
         if !self.screen_saver {
             return;
         }
-        let Some(info) = self.display.clone() else { return };
+        let Some(info) = self.display.clone() else {
+            return;
+        };
         let target = if ac { info.max } else { info.min };
         if (info.current - target).abs() > 0.5 {
             match set_refresh(&info, target) {
@@ -477,7 +509,11 @@ impl App {
                     if ac { "AC" } else { "batteria" }
                 )),
                 Err(e) => {
-                    self.toast = Some(Toast { text: e, error: true, at: Instant::now() });
+                    self.toast = Some(Toast {
+                        text: e,
+                        error: true,
+                        at: Instant::now(),
+                    });
                 }
             }
             self.display = display_info();
@@ -491,7 +527,11 @@ impl App {
                 self.error = None;
             }
             Err(e) => {
-                self.toast = Some(Toast { text: e.clone(), error: true, at: Instant::now() });
+                self.toast = Some(Toast {
+                    text: e.clone(),
+                    error: true,
+                    at: Instant::now(),
+                });
                 // Un comando rifiutato non significa demone offline.
                 if self.state.is_none() {
                     self.error = Some(e);
@@ -501,7 +541,11 @@ impl App {
     }
 
     fn notify(&mut self, text: impl Into<String>) {
-        self.toast = Some(Toast { text: text.into(), error: false, at: Instant::now() });
+        self.toast = Some(Toast {
+            text: text.into(),
+            error: false,
+            at: Instant::now(),
+        });
     }
 
     fn cpu_temp(&self) -> Option<f32> {
@@ -530,11 +574,7 @@ impl App {
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         egui::Panel::top("topbar")
             .exact_size(58.0)
-            .frame(
-                Frame::new()
-                    .fill(BG)
-                    .inner_margin(Margin::symmetric(18, 0)),
-            )
+            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(18, 0)))
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     let (color, label) = if self.error.is_some() {
@@ -572,8 +612,16 @@ impl App {
                         if let Some(state) = &self.state {
                             chip(
                                 ui,
-                                if state.battery.ac_online { "ALIMENTAZIONE" } else { "BATTERIA" },
-                                if state.battery.ac_online { GREEN } else { YELLOW },
+                                if state.battery.ac_online {
+                                    "ALIMENTAZIONE"
+                                } else {
+                                    "BATTERIA"
+                                },
+                                if state.battery.ac_online {
+                                    GREEN
+                                } else {
+                                    YELLOW
+                                },
                             );
                             if let Some(t) = self.gpu_temp() {
                                 chip(ui, &format!("GPU {t:.0}°C"), temp_color(t));
@@ -603,13 +651,10 @@ impl App {
                     ui.add_space(2.0);
                     let (rect, _) =
                         ui.allocate_exact_size(egui::vec2(120.0, 1.0), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, CornerRadius::same(1), BORDER_HI);
+                    ui.painter()
+                        .rect_filled(rect, CornerRadius::same(1), BORDER_HI);
                     ui.add_space(7.0);
-                    ui.label(
-                        RichText::new("C O N T R O L")
-                            .size(9.0)
-                            .color(MUTED),
-                    );
+                    ui.label(RichText::new("C O N T R O L").size(9.0).color(MUTED));
                 });
                 ui.add_space(20.0);
                 ui.horizontal(|ui| {
@@ -657,7 +702,9 @@ impl App {
     }
 
     fn error_banner(&mut self, ui: &mut egui::Ui) {
-        let Some(err) = self.error.clone() else { return };
+        let Some(err) = self.error.clone() else {
+            return;
+        };
         Frame::new()
             .fill(mix(PANEL, RED, 0.10))
             .stroke(Stroke::new(1.0, with_alpha(RED, 140)))
@@ -670,7 +717,12 @@ impl App {
                     paint_icon(ui.painter(), rect, RED, Icon::Power);
                     ui.add_space(4.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("Demone non raggiungibile").size(12.0).color(RED).strong());
+                        ui.label(
+                            RichText::new("Demone non raggiungibile")
+                                .size(12.0)
+                                .color(RED)
+                                .strong(),
+                        );
                         ui.label(RichText::new(err).size(10.0).color(MUTED));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -713,7 +765,9 @@ impl App {
     }
 
     fn confirm_modal(&mut self, ctx: &egui::Context) {
-        let Some(action) = self.confirm.clone() else { return };
+        let Some(action) = self.confirm.clone() else {
+            return;
+        };
         let mut open = true;
         egui::Window::new("Conferma operazione")
             .open(&mut open)
@@ -784,7 +838,11 @@ impl App {
     }
 
     fn home_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Dashboard", "Panoramica del sistema, modalità operative e sensori in tempo reale");
+        page_header(
+            ui,
+            "Dashboard",
+            "Panoramica del sistema, modalità operative e sensori in tempo reale",
+        );
         ui.add_space(16.0);
 
         // Hero: modalità attiva + temperature.
@@ -796,7 +854,12 @@ impl App {
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
-                        ui.label(RichText::new("MODALITÀ ATTIVA").size(9.0).color(ACCENT).strong());
+                        ui.label(
+                            RichText::new("MODALITÀ ATTIVA")
+                                .size(9.0)
+                                .color(ACCENT)
+                                .strong(),
+                        );
                         ui.add_space(2.0);
                         ui.label(
                             RichText::new(mode_title(&state.operating_mode))
@@ -810,7 +873,11 @@ impl App {
                         );
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            chip(ui, &format!("PROFILO {}", state.profile.current.to_uppercase()), YELLOW);
+                            chip(
+                                ui,
+                                &format!("PROFILO {}", state.profile.current.to_uppercase()),
+                                YELLOW,
+                            );
                             chip(
                                 ui,
                                 &format!("GPU {}", gpu_mode_title(&state.gpu.mode).to_uppercase()),
@@ -818,18 +885,40 @@ impl App {
                             );
                             chip(
                                 ui,
-                                if state.battery.ac_online { "RETE ELETTRICA" } else { "BATTERIA" },
-                                if state.battery.ac_online { GREEN } else { YELLOW },
+                                if state.battery.ac_online {
+                                    "RETE ELETTRICA"
+                                } else {
+                                    "BATTERIA"
+                                },
+                                if state.battery.ac_online {
+                                    GREEN
+                                } else {
+                                    YELLOW
+                                },
                             );
                         });
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some(t) = self.gpu_temp() {
-                            ring_gauge(ui, 92.0, t / 100.0, temp_color(t), &format!("{t:.0}°"), "GPU");
+                            ring_gauge(
+                                ui,
+                                92.0,
+                                t / 100.0,
+                                temp_color(t),
+                                &format!("{t:.0}°"),
+                                "GPU",
+                            );
                         }
                         ui.add_space(8.0);
                         if let Some(t) = self.cpu_temp() {
-                            ring_gauge(ui, 92.0, t / 100.0, temp_color(t), &format!("{t:.0}°"), "CPU");
+                            ring_gauge(
+                                ui,
+                                92.0,
+                                t / 100.0,
+                                temp_color(t),
+                                &format!("{t:.0}°"),
+                                "CPU",
+                            );
                         }
                     });
                 });
@@ -864,7 +953,9 @@ impl App {
                     )
                     .clicked()
                     {
-                        self.send(Command::SetOperatingMode { mode: key.to_string() });
+                        self.send(Command::SetOperatingMode {
+                            mode: key.to_string(),
+                        });
                         self.notify(format!("Modalità: {}", mode_title(key)));
                     }
                 }
@@ -891,7 +982,9 @@ impl App {
                     metric(
                         ui,
                         "Temperatura",
-                        &temp.map(|t| format!("{t:.0}")).unwrap_or_else(|| "—".into()),
+                        &temp
+                            .map(|t| format!("{t:.0}"))
+                            .unwrap_or_else(|| "—".into()),
                         "°C",
                         temp.map(temp_color).unwrap_or(MUTED),
                     );
@@ -966,14 +1059,30 @@ impl App {
                             ui,
                             &format!(
                                 "MUX {}",
-                                if state.gpu.mux_mode == 0 { "ULTIMATE" } else { "HYBRID" }
+                                if state.gpu.mux_mode == 0 {
+                                    "ULTIMATE"
+                                } else {
+                                    "HYBRID"
+                                }
                             ),
-                            if state.gpu.mux_mode == 0 { ACCENT } else { GREEN },
+                            if state.gpu.mux_mode == 0 {
+                                ACCENT
+                            } else {
+                                GREEN
+                            },
                         );
                         chip(
                             ui,
-                            if state.gpu.dgpu_disabled { "dGPU OFF" } else { "dGPU ON" },
-                            if state.gpu.dgpu_disabled { YELLOW } else { GREEN },
+                            if state.gpu.dgpu_disabled {
+                                "dGPU OFF"
+                            } else {
+                                "dGPU ON"
+                            },
+                            if state.gpu.dgpu_disabled {
+                                YELLOW
+                            } else {
+                                GREEN
+                            },
                         );
                     });
                 }
@@ -1066,7 +1175,11 @@ impl App {
                         ui,
                         90.0,
                         state.battery.capacity as f32 / 100.0,
-                        if state.battery.capacity >= 20 { GREEN } else { RED },
+                        if state.battery.capacity >= 20 {
+                            GREEN
+                        } else {
+                            RED
+                        },
                         &format!("{}%", state.battery.capacity),
                         "carica",
                     );
@@ -1085,7 +1198,11 @@ impl App {
                                 .size(10.0)
                                 .color(YELLOW),
                         );
-                        ui.label(RichText::new(battery_status_label(&state.battery.status)).size(10.0).color(MUTED));
+                        ui.label(
+                            RichText::new(battery_status_label(&state.battery.status))
+                                .size(10.0)
+                                .color(MUTED),
+                        );
                     });
                 });
             });
@@ -1110,7 +1227,11 @@ impl App {
     }
 
     fn keyboard_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Tastiera", "Retroilluminazione, livelli e illuminazione Aura RGB");
+        page_header(
+            ui,
+            "Tastiera",
+            "Retroilluminazione, livelli e illuminazione Aura RGB",
+        );
         ui.add_space(16.0);
 
         ui.columns(2, |cols| {
@@ -1148,12 +1269,15 @@ impl App {
                         .trailing_fill(true),
                 );
                 if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                    self.send(Command::SetKbdBrightness { value: self.kbd_brightness });
+                    self.send(Command::SetKbdBrightness {
+                        value: self.kbd_brightness,
+                    });
                 }
                 ui.add_space(8.0);
                 let mut clicked: Option<u8> = None;
                 let gap = 6.0;
-                let width = ((ui.available_width() - gap * (max as f32)) / (max as f32 + 1.0)).max(50.0);
+                let width =
+                    ((ui.available_width() - gap * (max as f32)) / (max as f32 + 1.0)).max(50.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
                     for v in 0..=max {
@@ -1166,13 +1290,11 @@ impl App {
                         let selected = self.kbd_brightness == v;
                         let response = ui.add_sized(
                             [width, 38.0],
-                            egui::Button::new(
-                                RichText::new(name).size(10.5).color(if selected {
-                                    TEXT
-                                } else {
-                                    MUTED
-                                }),
-                            )
+                            egui::Button::new(RichText::new(name).size(10.5).color(if selected {
+                                TEXT
+                            } else {
+                                MUTED
+                            }))
                             .fill(if selected { ACCENT_SOFT } else { PANEL_HI })
                             .stroke(Stroke::new(
                                 if selected { 1.2 } else { 1.0 },
@@ -1249,7 +1371,11 @@ impl App {
                     chip(ui, "EFFETTO GLOBALE", GREEN);
                     chip(
                         ui,
-                        if state.keyboard.has_rgb { "CONTROLLER ONLINE" } else { "CONTROLLER ASSENTE" },
+                        if state.keyboard.has_rgb {
+                            "CONTROLLER ONLINE"
+                        } else {
+                            "CONTROLLER ASSENTE"
+                        },
                         if state.keyboard.has_rgb { GREEN } else { RED },
                     );
                 });
@@ -1280,7 +1406,8 @@ impl App {
 
             let gap = 6.0;
             let cols = 6usize;
-            let width = ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(80.0);
+            let width =
+                ((ui.available_width() - gap * (cols as f32 - 1.0)) / cols as f32).max(80.0);
             for row in AURA_MODES.chunks(cols) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = gap;
@@ -1288,13 +1415,11 @@ impl App {
                         let selected = self.aura_mode == *value;
                         let response = ui.add_sized(
                             [width, 40.0],
-                            egui::Button::new(
-                                RichText::new(*name).size(10.0).color(if selected {
-                                    Color32::WHITE
-                                } else {
-                                    MUTED
-                                }),
-                            )
+                            egui::Button::new(RichText::new(*name).size(10.0).color(if selected {
+                                Color32::WHITE
+                            } else {
+                                MUTED
+                            }))
                             .fill(if selected { ACCENT_SOFT } else { PANEL_HI })
                             .stroke(Stroke::new(
                                 if selected { 1.2 } else { 1.0 },
@@ -1313,7 +1438,8 @@ impl App {
             ui.add_space(14.0);
             let (rect, _) =
                 ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-            ui.painter().rect_filled(rect, CornerRadius::same(1), BORDER);
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(1), BORDER);
             ui.add_space(12.0);
 
             ui.horizontal(|ui| {
@@ -1361,7 +1487,8 @@ impl App {
                         .selected_text(direction_name(self.aura_dir))
                         .width(96.0)
                         .show_ui(ui, |ui| {
-                            for (i, name) in ["Destra", "Sinistra", "Su", "Giù"].iter().enumerate() {
+                            for (i, name) in ["Destra", "Sinistra", "Su", "Giù"].iter().enumerate()
+                            {
                                 ui.selectable_value(&mut self.aura_dir, i as u8, *name);
                             }
                         });
@@ -1408,7 +1535,11 @@ impl App {
     }
 
     fn fans_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Ventole", "Controllo automatico BIOS o curva personalizzata a 8 punti");
+        page_header(
+            ui,
+            "Ventole",
+            "Controllo automatico BIOS o curva personalizzata a 8 punti",
+        );
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             chip(ui, "CURVA A 8 PUNTI", ACCENT);
@@ -1424,7 +1555,11 @@ impl App {
         let count = state.fans.len().min(2);
         if count == 0 {
             card(ui, |ui| {
-                ui.label(RichText::new("Nessuna ventola rilevata.").size(12.0).color(MUTED));
+                ui.label(
+                    RichText::new("Nessuna ventola rilevata.")
+                        .size(12.0)
+                        .color(MUTED),
+                );
             });
             return;
         }
@@ -1557,12 +1692,20 @@ impl App {
     }
 
     fn power_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Alimentazione", "Profili firmware, limiti CPU/GPU e modalità manuale");
+        page_header(
+            ui,
+            "Alimentazione",
+            "Profili firmware, limiti CPU/GPU e modalità manuale",
+        );
         ui.add_space(14.0);
         ui.horizontal(|ui| {
             chip(
                 ui,
-                &format!("PROFILO {} · {}", state.limits.profile, state.limits.source.to_uppercase()),
+                &format!(
+                    "PROFILO {} · {}",
+                    state.limits.profile,
+                    state.limits.source.to_uppercase()
+                ),
                 ACCENT,
             );
             if state.limits.source == "generic" {
@@ -1602,25 +1745,26 @@ impl App {
 
                 slider_header(ui, "SPL", &format!("{} W", self.ppt_spl), ACCENT);
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
-                ui.add(egui::Slider::new(
-                    &mut self.ppt_spl,
-                    (spl.min as u8)..=(spl.max as u8),
-                ).show_value(false));
+                ui.add(
+                    egui::Slider::new(&mut self.ppt_spl, (spl.min as u8)..=(spl.max as u8))
+                        .show_value(false),
+                );
 
                 ui.add_space(6.0);
                 slider_header(ui, "SPPT", &format!("{} W", self.ppt_sppt), ACCENT);
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
-                ui.add(egui::Slider::new(
-                    &mut self.ppt_sppt,
-                    (sppt.min as u8)..=(sppt.max as u8),
-                ).show_value(false));
+                ui.add(
+                    egui::Slider::new(&mut self.ppt_sppt, (sppt.min as u8)..=(sppt.max as u8))
+                        .show_value(false),
+                );
 
                 ui.add_space(6.0);
                 slider_header(ui, "FPPT", &format!("{} W", self.ppt_fppt), ACCENT);
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
                 ui.add_enabled(
                     state.limits.fppt_supported,
-                    egui::Slider::new(&mut self.ppt_fppt, (fppt.min as u8)..=(fppt.max as u8)).show_value(false),
+                    egui::Slider::new(&mut self.ppt_fppt, (fppt.min as u8)..=(fppt.max as u8))
+                        .show_value(false),
                 );
 
                 ui.add_space(12.0);
@@ -1637,7 +1781,11 @@ impl App {
                         self.ppt_spl = spl.min as u8;
                         self.ppt_sppt = sppt.min as u8;
                         self.ppt_fppt = fppt.min as u8;
-                        self.send(Command::SetPpt { spl: 5, sppt: 5, fppt: 5 });
+                        self.send(Command::SetPpt {
+                            spl: 5,
+                            sppt: 5,
+                            fppt: 5,
+                        });
                         self.notify("Limiti CPU in auto");
                     }
                 });
@@ -1664,8 +1812,16 @@ impl App {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         chip(
                             ui,
-                            if state.gpu.offsets_supported { "NVML ONLINE" } else { "NVML ASSENTE" },
-                            if state.gpu.offsets_supported { GREEN } else { YELLOW },
+                            if state.gpu.offsets_supported {
+                                "NVML ONLINE"
+                            } else {
+                                "NVML ASSENTE"
+                            },
+                            if state.gpu.offsets_supported {
+                                GREEN
+                            } else {
+                                YELLOW
+                            },
                         );
                     });
                 });
@@ -1681,23 +1837,37 @@ impl App {
                 let base = state.limits.gpu_base;
                 let mem = state.limits.gpu_mem;
 
-                slider_header(ui, "Thermal target", &format!("{} °C", self.nv_temp), ACCENT);
+                slider_header(
+                    ui,
+                    "Thermal target",
+                    &format!("{} °C", self.nv_temp),
+                    ACCENT,
+                );
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
-                ui.add(egui::Slider::new(
-                    &mut self.nv_temp,
-                    (temp.min as u8)..=(temp.max as u8),
-                ).show_value(false));
+                ui.add(
+                    egui::Slider::new(&mut self.nv_temp, (temp.min as u8)..=(temp.max as u8))
+                        .show_value(false),
+                );
 
                 ui.add_space(6.0);
                 slider_header(ui, "Dynamic Boost", &format!("{} W", self.nv_boost), ACCENT);
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
-                ui.add(egui::Slider::new(
-                    &mut self.nv_boost,
-                    (boost.min as u8)..=(boost.max as u8),
-                ).show_value(false));
+                ui.add(
+                    egui::Slider::new(&mut self.nv_boost, (boost.min as u8)..=(boost.max as u8))
+                        .show_value(false),
+                );
 
                 ui.add_space(6.0);
-                slider_header(ui, "Base clock offset", &format!("{:+} MHz", self.gpu_base), if state.gpu.offsets_supported { ACCENT } else { MUTED });
+                slider_header(
+                    ui,
+                    "Base clock offset",
+                    &format!("{:+} MHz", self.gpu_base),
+                    if state.gpu.offsets_supported {
+                        ACCENT
+                    } else {
+                        MUTED
+                    },
+                );
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
                 ui.add_enabled(
                     state.gpu.offsets_supported,
@@ -1705,7 +1875,16 @@ impl App {
                 );
 
                 ui.add_space(6.0);
-                slider_header(ui, "Memory clock offset", &format!("{:+} MHz", self.gpu_mem), if state.gpu.offsets_supported { ACCENT } else { MUTED });
+                slider_header(
+                    ui,
+                    "Memory clock offset",
+                    &format!("{:+} MHz", self.gpu_mem),
+                    if state.gpu.offsets_supported {
+                        ACCENT
+                    } else {
+                        MUTED
+                    },
+                );
                 ui.spacing_mut().slider_width = ui.available_width().max(90.0);
                 ui.add_enabled(
                     state.gpu.offsets_supported,
@@ -1766,9 +1945,17 @@ impl App {
                     }
                     ui.add_space(6.0);
                     ui.label(
-                        RichText::new(if state.manual.enabled { "ATTIVA" } else { "DISATTIVATA" })
-                            .size(9.0)
-                            .color(if state.manual.enabled { GREEN } else { MUTED }),
+                        RichText::new(if state.manual.enabled {
+                            "ATTIVA"
+                        } else {
+                            "DISATTIVATA"
+                        })
+                        .size(9.0)
+                        .color(if state.manual.enabled {
+                            GREEN
+                        } else {
+                            MUTED
+                        }),
                     );
                 });
             });
@@ -1793,7 +1980,11 @@ impl App {
                         .fill(BG)
                         .stroke(Stroke::new(
                             1.0,
-                            if state.manual.source == *source_key { with_alpha(ACCENT, 120) } else { BORDER },
+                            if state.manual.source == *source_key {
+                                with_alpha(ACCENT, 120)
+                            } else {
+                                BORDER
+                            },
                         ))
                         .corner_radius(CornerRadius::same(9))
                         .inner_margin(Margin::same(12))
@@ -1837,7 +2028,11 @@ impl App {
                 ui.label(
                     RichText::new(format!(
                         "Sorgente attuale: {}",
-                        if state.manual.source == "ac" { "rete elettrica" } else { "batteria" }
+                        if state.manual.source == "ac" {
+                            "rete elettrica"
+                        } else {
+                            "batteria"
+                        }
                     ))
                     .size(9.5)
                     .color(MUTED),
@@ -1849,7 +2044,11 @@ impl App {
     fn save_manual(&mut self, source: &str) {
         for draft in &self.fans {
             if let Err(e) = draft.validate() {
-                self.toast = Some(Toast { text: e, error: true, at: Instant::now() });
+                self.toast = Some(Toast {
+                    text: e,
+                    error: true,
+                    at: Instant::now(),
+                });
                 return;
             }
         }
@@ -1871,7 +2070,11 @@ impl App {
     }
 
     fn battery_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Batteria", "Stato, consumo e limite di ricarica persistente");
+        page_header(
+            ui,
+            "Batteria",
+            "Stato, consumo e limite di ricarica persistente",
+        );
         ui.add_space(16.0);
 
         ui.columns(2, |cols| {
@@ -1884,18 +2087,34 @@ impl App {
                         ui,
                         112.0,
                         state.battery.capacity as f32 / 100.0,
-                        if state.battery.capacity >= 20 { GREEN } else { RED },
+                        if state.battery.capacity >= 20 {
+                            GREEN
+                        } else {
+                            RED
+                        },
                         &format!("{}%", state.battery.capacity),
                         "capacità",
                     );
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
-                        ui.label(RichText::new(battery_status_label(&state.battery.status)).size(11.0).color(TEXT));
+                        ui.label(
+                            RichText::new(battery_status_label(&state.battery.status))
+                                .size(11.0)
+                                .color(TEXT),
+                        );
                         ui.add_space(2.0);
                         chip(
                             ui,
-                            if state.battery.ac_online { "RETE ELETTRICA" } else { "A BATTERIA" },
-                            if state.battery.ac_online { GREEN } else { YELLOW },
+                            if state.battery.ac_online {
+                                "RETE ELETTRICA"
+                            } else {
+                                "A BATTERIA"
+                            },
+                            if state.battery.ac_online {
+                                GREEN
+                            } else {
+                                YELLOW
+                            },
                         );
                     });
                 });
@@ -1956,7 +2175,9 @@ impl App {
                 &mut limited,
             ) {
                 self.charge_limit = if limited { 80 } else { 100 };
-                self.send(Command::SetChargeLimit { value: self.charge_limit });
+                self.send(Command::SetChargeLimit {
+                    value: self.charge_limit,
+                });
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -1983,11 +2204,14 @@ impl App {
             ui.spacing_mut().slider_width = ui.available_width().max(120.0);
             let resp = ui.add_enabled(
                 limited,
-                egui::Slider::new(&mut self.charge_limit, 40..=100).show_value(false)
+                egui::Slider::new(&mut self.charge_limit, 40..=100)
+                    .show_value(false)
                     .step_by(5.0),
             );
             if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
-                self.send(Command::SetChargeLimit { value: self.charge_limit });
+                self.send(Command::SetChargeLimit {
+                    value: self.charge_limit,
+                });
             }
             ui.add_space(12.0);
             ui.horizontal(|ui| {
@@ -2017,7 +2241,11 @@ impl App {
     }
 
     fn gpu_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "GPU e display", "Modalità grafica, luminosità del pannello e statistiche NVIDIA");
+        page_header(
+            ui,
+            "GPU e display",
+            "Modalità grafica, luminosità del pannello e statistiche NVIDIA",
+        );
         ui.add_space(14.0);
 
         if state.gpu.pending_reboot {
@@ -2051,22 +2279,40 @@ impl App {
                         ui,
                         &format!(
                             "MUX {}",
-                            if state.gpu.mux_mode == 0 { "ULTIMATE" } else { "HYBRID" }
+                            if state.gpu.mux_mode == 0 {
+                                "ULTIMATE"
+                            } else {
+                                "HYBRID"
+                            }
                         ),
-                        if state.gpu.mux_mode == 0 { ACCENT } else { GREEN },
+                        if state.gpu.mux_mode == 0 {
+                            ACCENT
+                        } else {
+                            GREEN
+                        },
                     );
                     chip(
                         ui,
-                        if state.gpu.dgpu_disabled { "dGPU OFF" } else { "dGPU ON" },
-                        if state.gpu.dgpu_disabled { YELLOW } else { GREEN },
+                        if state.gpu.dgpu_disabled {
+                            "dGPU OFF"
+                        } else {
+                            "dGPU ON"
+                        },
+                        if state.gpu.dgpu_disabled {
+                            YELLOW
+                        } else {
+                            GREEN
+                        },
                     );
                 });
             });
             ui.add_space(4.0);
             ui.label(
-                RichText::new("Ultimate e Eco richiedono un riavvio. MUX 0 = solo dGPU, 1 = Optimus/Hybrid.")
-                    .size(10.0)
-                    .color(MUTED),
+                RichText::new(
+                    "Ultimate e Eco richiedono un riavvio. MUX 0 = solo dGPU, 1 = Optimus/Hybrid.",
+                )
+                .size(10.0)
+                .color(MUTED),
             );
             ui.add_space(12.0);
             let gap = 6.0;
@@ -2081,7 +2327,8 @@ impl App {
                         _ => Icon::Sparkle,
                     };
                     let selected = state.gpu.mode == *key;
-                    if mode_tile(ui, width, 74.0, icon, title, desc, selected).clicked() && !selected
+                    if mode_tile(ui, width, 74.0, icon, title, desc, selected).clicked()
+                        && !selected
                     {
                         self.confirm = Some(ConfirmAction::GpuMode(key.to_string()));
                     }
@@ -2189,9 +2436,21 @@ impl App {
             ui.horizontal(|ui| {
                 metric(ui, "Core", &format!("{:.0}", n.clock_mhz), "MHz", TEXT);
                 ui.add_space(18.0);
-                metric(ui, "Memoria", &format!("{:.0}", n.mem_clock_mhz), "MHz", TEXT);
+                metric(
+                    ui,
+                    "Memoria",
+                    &format!("{:.0}", n.mem_clock_mhz),
+                    "MHz",
+                    TEXT,
+                );
                 ui.add_space(18.0);
-                metric(ui, "Temp", &format!("{:.0}", n.temp_c), "°C", temp_color(n.temp_c));
+                metric(
+                    ui,
+                    "Temp",
+                    &format!("{:.0}", n.temp_c),
+                    "°C",
+                    temp_color(n.temp_c),
+                );
             });
             ui.add_space(10.0);
             meter(
@@ -2223,7 +2482,11 @@ impl App {
     }
 
     fn system_page(&mut self, ui: &mut egui::Ui, state: &State) {
-        page_header(ui, "Sistema", "Configurazione hardware, sensori e stato del demone");
+        page_header(
+            ui,
+            "Sistema",
+            "Configurazione hardware, sensori e stato del demone",
+        );
         ui.add_space(16.0);
 
         ui.columns(2, |cols| {
@@ -2283,7 +2546,11 @@ impl App {
                     let desired = self.touchpad_enabled;
                     if let Err(e) = set_touchpad(desired) {
                         self.touchpad_enabled = !desired;
-                        self.toast = Some(Toast { text: e, error: true, at: Instant::now() });
+                        self.toast = Some(Toast {
+                            text: e,
+                            error: true,
+                            at: Instant::now(),
+                        });
                     } else {
                         self.notify(if desired {
                             "Touchpad abilitato"
@@ -2307,7 +2574,11 @@ impl App {
                     let desired = self.win_key_enabled;
                     if let Err(e) = set_win_key(desired) {
                         self.win_key_enabled = !desired;
-                        self.toast = Some(Toast { text: e, error: true, at: Instant::now() });
+                        self.toast = Some(Toast {
+                            text: e,
+                            error: true,
+                            at: Instant::now(),
+                        });
                     } else {
                         self.notify(if desired {
                             "Tasto Windows abilitato"
@@ -2400,7 +2671,11 @@ impl App {
                                     egui::vec2(5.0, 5.0),
                                     egui::Sense::hover(),
                                 );
-                                ui.painter().circle_filled(rect.center(), 2.5, temp_color(t.celsius));
+                                ui.painter().circle_filled(
+                                    rect.center(),
+                                    2.5,
+                                    temp_color(t.celsius),
+                                );
                                 ui.label(
                                     RichText::new(format!("{:.1} °C", t.celsius))
                                         .size(11.0)
@@ -2445,19 +2720,25 @@ impl App {
                         ui.label(RichText::new("DEMONE").size(8.5).color(MUTED));
                         ui.horizontal(|ui| {
                             let ok = self.error.is_none() && self.state.is_some();
-                            let (rect, _) = ui.allocate_exact_size(
-                                egui::vec2(7.0, 7.0),
-                                egui::Sense::hover(),
-                            );
+                            let (rect, _) =
+                                ui.allocate_exact_size(egui::vec2(7.0, 7.0), egui::Sense::hover());
                             ui.painter().circle_filled(
                                 rect.center(),
                                 3.5,
                                 if ok { GREEN } else { RED },
                             );
                             ui.label(
-                                RichText::new(if ok { "Connesso e operativo" } else { "Non connesso" })
-                                    .size(10.5)
-                                    .color(if ok { GREEN } else { RED }),
+                                RichText::new(if ok {
+                                    "Connesso e operativo"
+                                } else {
+                                    "Non connesso"
+                                })
+                                .size(10.5)
+                                .color(if ok {
+                                    GREEN
+                                } else {
+                                    RED
+                                }),
                             );
                         });
                     });
@@ -2500,37 +2781,33 @@ impl eframe::App for App {
         self.sidebar(ui);
 
         egui::CentralPanel::default()
-            .frame(
-                Frame::new()
-                    .fill(BG)
-                    .inner_margin(Margin::symmetric(22, 0)),
-            )
+            .frame(Frame::new().fill(BG).inner_margin(Margin::symmetric(22, 0)))
             .show(ui, |ui| {
-            paint_background(ui);
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| {
-                    ui.add_space(14.0);
-                    self.error_banner(ui);
-                    let Some(state) = self.state.clone() else {
-                        ui.add_space(40.0);
-                        ui.vertical_centered(|ui| {
-                            ui.label(RichText::new("In attesa del demone…").size(20.0).weak());
-                        });
-                        return;
-                    };
-                    match self.tab {
-                        Tab::Home => self.home_page(ui, &state),
-                        Tab::Keyboard => self.keyboard_page(ui, &state),
-                        Tab::Fans => self.fans_page(ui, &state),
-                        Tab::Power => self.power_page(ui, &state),
-                        Tab::Battery => self.battery_page(ui, &state),
-                        Tab::Gpu => self.gpu_page(ui, &state),
-                        Tab::System => self.system_page(ui, &state),
-                    }
-                    ui.add_space(20.0);
-                });
-        });
+                paint_background(ui);
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
+                        ui.add_space(14.0);
+                        self.error_banner(ui);
+                        let Some(state) = self.state.clone() else {
+                            ui.add_space(40.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new("In attesa del demone…").size(20.0).weak());
+                            });
+                            return;
+                        };
+                        match self.tab {
+                            Tab::Home => self.home_page(ui, &state),
+                            Tab::Keyboard => self.keyboard_page(ui, &state),
+                            Tab::Fans => self.fans_page(ui, &state),
+                            Tab::Power => self.power_page(ui, &state),
+                            Tab::Battery => self.battery_page(ui, &state),
+                            Tab::Gpu => self.gpu_page(ui, &state),
+                            Tab::System => self.system_page(ui, &state),
+                        }
+                        ui.add_space(20.0);
+                    });
+            });
 
         self.toast(&ctx);
         self.confirm_modal(&ctx);
@@ -2596,11 +2873,22 @@ fn configure_style(ctx: &egui::Context) {
         style.spacing.slider_width = 170.0;
         style.spacing.interact_size = egui::vec2(40.0, 24.0);
         style.spacing.indent = 18.0;
-        style.text_styles.insert(TextStyle::Heading, FontId::new(26.0, egui::FontFamily::Name("Logo".into())));
-        style.text_styles.insert(TextStyle::Body, FontId::proportional(14.0));
-        style.text_styles.insert(TextStyle::Button, FontId::proportional(13.0));
-        style.text_styles.insert(TextStyle::Small, FontId::proportional(11.0));
-        style.text_styles.insert(TextStyle::Monospace, FontId::monospace(12.0));
+        style.text_styles.insert(
+            TextStyle::Heading,
+            FontId::new(26.0, egui::FontFamily::Name("Logo".into())),
+        );
+        style
+            .text_styles
+            .insert(TextStyle::Body, FontId::proportional(14.0));
+        style
+            .text_styles
+            .insert(TextStyle::Button, FontId::proportional(13.0));
+        style
+            .text_styles
+            .insert(TextStyle::Small, FontId::proportional(11.0));
+        style
+            .text_styles
+            .insert(TextStyle::Monospace, FontId::monospace(12.0));
     });
 }
 
@@ -2635,10 +2923,8 @@ fn card<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
 }
 
 fn slider_header(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
-    let (rect, _) = ui.allocate_exact_size(
-        egui::vec2(ui.available_width(), 18.0),
-        egui::Sense::hover(),
-    );
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 18.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.text(
         egui::pos2(rect.left(), rect.center().y),
@@ -2671,11 +2957,7 @@ fn page_header(ui: &mut egui::Ui, title: &str, subtitle: &str) {
                         .strong(),
                 );
                 ui.label(RichText::new("//").size(9.0).color(MUTED));
-                ui.label(
-                    RichText::new(title.to_uppercase())
-                        .size(9.0)
-                        .color(MUTED),
-                );
+                ui.label(RichText::new(title.to_uppercase()).size(9.0).color(MUTED));
             });
             ui.add_space(1.0);
             ui.label(RichText::new(title).font(logo(30.0)).color(TEXT));
@@ -2720,7 +3002,8 @@ fn meter(ui: &mut egui::Ui, label: &str, value: &str, fraction: f32, color: Colo
             ui.label(RichText::new(value).size(10.5).monospace().color(TEXT));
         });
     });
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), egui::Sense::hover());
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(3), TRACK);
     let w = (rect.width() * fraction.clamp(0.0, 1.0)).max(0.0);
@@ -2736,11 +3019,16 @@ fn meter(ui: &mut egui::Ui, label: &str, value: &str, fraction: f32, color: Colo
 
 fn primary_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add(
-        egui::Button::new(RichText::new(text).size(12.5).strong().color(Color32::WHITE))
-            .fill(ACCENT)
-            .stroke(Stroke::NONE)
-            .corner_radius(CornerRadius::same(8))
-            .min_size(egui::vec2(0.0, 34.0)),
+        egui::Button::new(
+            RichText::new(text)
+                .size(12.5)
+                .strong()
+                .color(Color32::WHITE),
+        )
+        .fill(ACCENT)
+        .stroke(Stroke::NONE)
+        .corner_radius(CornerRadius::same(8))
+        .min_size(egui::vec2(0.0, 34.0)),
     )
 }
 
@@ -2758,7 +3046,8 @@ fn icon_button(ui: &mut egui::Ui, icon: Icon) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(34.0, 34.0), egui::Sense::click());
     let color = if resp.hovered() { TEXT } else { MUTED };
     if resp.hovered() {
-        ui.painter().rect_filled(rect, CornerRadius::same(8), PANEL_HI);
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(8), PANEL_HI);
         ui.painter().rect_stroke(
             rect,
             CornerRadius::same(8),
@@ -2811,8 +3100,7 @@ fn mode_tile(
     desc: &str,
     selected: bool,
 ) -> egui::Response {
-    let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(width, height), egui::Sense::click());
     let hovered = resp.hovered();
     let bg = if selected {
         mix(PANEL, ACCENT_SOFT, 0.85)
@@ -2836,14 +3124,16 @@ fn mode_tile(
         Stroke::new(if selected { 1.4 } else { 1.0 }, border),
         egui::StrokeKind::Inside,
     );
-    let icon_rect = egui::Rect::from_min_size(
-        rect.min + egui::vec2(14.0, 15.0),
-        egui::vec2(30.0, 30.0),
-    );
+    let icon_rect =
+        egui::Rect::from_min_size(rect.min + egui::vec2(14.0, 15.0), egui::vec2(30.0, 30.0));
     painter.rect_filled(
         icon_rect,
         CornerRadius::same(8),
-        if selected { with_alpha(ACCENT, 30) } else { TRACK },
+        if selected {
+            with_alpha(ACCENT, 30)
+        } else {
+            TRACK
+        },
     );
     paint_icon(
         painter,
@@ -2857,7 +3147,11 @@ fn mode_tile(
         Align2::LEFT_CENTER,
         title,
         logo(13.0),
-        if selected { TEXT } else { Color32::from_rgb(210, 212, 222) },
+        if selected {
+            TEXT
+        } else {
+            Color32::from_rgb(210, 212, 222)
+        },
     );
     painter.text(
         egui::pos2(tx, rect.center().y + 10.0),
@@ -2904,19 +3198,14 @@ fn nav_item(ui: &mut egui::Ui, icon: Icon, label: &str, selected: bool) -> egui:
 
 fn hr(ui: &mut egui::Ui) {
     ui.add_space(7.0);
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().rect_filled(rect, CornerRadius::same(1), BORDER);
+    let (rect, _) =
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(1), BORDER);
     ui.add_space(7.0);
 }
 
-fn ring_gauge(
-    ui: &mut egui::Ui,
-    size: f32,
-    fraction: f32,
-    color: Color32,
-    big: &str,
-    small: &str,
-) {
+fn ring_gauge(ui: &mut egui::Ui, size: f32, fraction: f32, color: Color32, big: &str, small: &str) {
     let (rect, _) = ui.allocate_exact_size(egui::vec2(size, size), egui::Sense::hover());
     let center = rect.center();
     let radius = size * 0.5 - 12.0;
@@ -2932,7 +3221,10 @@ fn ring_gauge(
         })
         .collect();
     if points.len() > 1 {
-        painter.add(egui::Shape::line(points.clone(), Stroke::new(18.0, with_alpha(color, 26))));
+        painter.add(egui::Shape::line(
+            points.clone(),
+            Stroke::new(18.0, with_alpha(color, 26)),
+        ));
         painter.add(egui::Shape::line(points, Stroke::new(9.0, color)));
     }
     painter.text(
@@ -3007,12 +3299,34 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
     match icon {
         Icon::Home => {
             painter.add(Shape::line(
-                vec![pos2(c.x - r * 0.9, c.y - r * 0.05), pos2(c.x, c.y - r * 0.9), pos2(c.x + r * 0.9, c.y - r * 0.05)],
+                vec![
+                    pos2(c.x - r * 0.9, c.y - r * 0.05),
+                    pos2(c.x, c.y - r * 0.9),
+                    pos2(c.x + r * 0.9, c.y - r * 0.05),
+                ],
                 stroke,
             ));
-            painter.line_segment([pos2(c.x - r * 0.6, c.y - r * 0.1), pos2(c.x - r * 0.6, c.y + r * 0.75)], stroke);
-            painter.line_segment([pos2(c.x + r * 0.6, c.y - r * 0.1), pos2(c.x + r * 0.6, c.y + r * 0.75)], stroke);
-            painter.line_segment([pos2(c.x - r * 0.6, c.y + r * 0.75), pos2(c.x + r * 0.6, c.y + r * 0.75)], stroke);
+            painter.line_segment(
+                [
+                    pos2(c.x - r * 0.6, c.y - r * 0.1),
+                    pos2(c.x - r * 0.6, c.y + r * 0.75),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(c.x + r * 0.6, c.y - r * 0.1),
+                    pos2(c.x + r * 0.6, c.y + r * 0.75),
+                ],
+                stroke,
+            );
+            painter.line_segment(
+                [
+                    pos2(c.x - r * 0.6, c.y + r * 0.75),
+                    pos2(c.x + r * 0.6, c.y + r * 0.75),
+                ],
+                stroke,
+            );
         }
         Icon::Keyboard => {
             painter.rect_stroke(
@@ -3024,7 +3338,13 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
             for i in -1..=1 {
                 painter.circle_filled(pos2(c.x + i as f32 * r * 0.42, c.y - r * 0.1), 1.2, color);
             }
-            painter.line_segment([pos2(c.x - r * 0.35, c.y + r * 0.32), pos2(c.x + r * 0.35, c.y + r * 0.32)], thin);
+            painter.line_segment(
+                [
+                    pos2(c.x - r * 0.35, c.y + r * 0.32),
+                    pos2(c.x + r * 0.35, c.y + r * 0.32),
+                ],
+                thin,
+            );
         }
         Icon::Fan => {
             painter.circle_stroke(c, r * 0.85, thin);
@@ -3048,22 +3368,39 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
             painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
         }
         Icon::Battery => {
-            let body = egui::Rect::from_center_size(c - vec2(r * 0.1, 0.0), vec2(r * 1.55, r * 0.95));
-            painter.rect_stroke(body, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            let body =
+                egui::Rect::from_center_size(c - vec2(r * 0.1, 0.0), vec2(r * 1.55, r * 0.95));
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             painter.rect_filled(
-                egui::Rect::from_min_size(body.min + vec2(3.0, 3.0), vec2((body.width() - 6.0) * 0.7, body.height() - 6.0)),
+                egui::Rect::from_min_size(
+                    body.min + vec2(3.0, 3.0),
+                    vec2((body.width() - 6.0) * 0.7, body.height() - 6.0),
+                ),
                 CornerRadius::same(1),
                 color,
             );
             painter.rect_filled(
-                egui::Rect::from_center_size(pos2(body.right() + r * 0.16, c.y), vec2(r * 0.16, r * 0.4)),
+                egui::Rect::from_center_size(
+                    pos2(body.right() + r * 0.16, c.y),
+                    vec2(r * 0.16, r * 0.4),
+                ),
                 CornerRadius::same(1),
                 color,
             );
         }
         Icon::Gpu => {
             let body = egui::Rect::from_center_size(c, vec2(r * 1.3, r * 1.3));
-            painter.rect_stroke(body, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             painter.rect_stroke(
                 body.shrink(r * 0.3),
                 CornerRadius::same(2),
@@ -3072,8 +3409,20 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
             );
             for i in -1..=1 {
                 let off = i as f32 * r * 0.38;
-                painter.line_segment([pos2(body.left() - r * 0.2, c.y + off), pos2(body.left(), c.y + off)], thin);
-                painter.line_segment([pos2(body.right(), c.y + off), pos2(body.right() + r * 0.2, c.y + off)], thin);
+                painter.line_segment(
+                    [
+                        pos2(body.left() - r * 0.2, c.y + off),
+                        pos2(body.left(), c.y + off),
+                    ],
+                    thin,
+                );
+                painter.line_segment(
+                    [
+                        pos2(body.right(), c.y + off),
+                        pos2(body.right() + r * 0.2, c.y + off),
+                    ],
+                    thin,
+                );
             }
         }
         Icon::Sliders => {
@@ -3102,10 +3451,22 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
             ));
         }
         Icon::Monitor => {
-            let body = egui::Rect::from_center_size(c + vec2(0.0, -r * 0.15), vec2(r * 1.8, r * 1.25));
-            painter.rect_stroke(body, CornerRadius::same(3), stroke, egui::StrokeKind::Inside);
+            let body =
+                egui::Rect::from_center_size(c + vec2(0.0, -r * 0.15), vec2(r * 1.8, r * 1.25));
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(3),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             painter.line_segment([pos2(c.x, body.bottom()), pos2(c.x, c.y + r * 0.65)], thin);
-            painter.line_segment([pos2(c.x - r * 0.45, c.y + r * 0.65), pos2(c.x + r * 0.45, c.y + r * 0.65)], thin);
+            painter.line_segment(
+                [
+                    pos2(c.x - r * 0.45, c.y + r * 0.65),
+                    pos2(c.x + r * 0.45, c.y + r * 0.65),
+                ],
+                thin,
+            );
         }
         Icon::Palette => {
             painter.circle_stroke(c, r * 0.85, stroke);
@@ -3119,11 +3480,19 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
         }
         Icon::Memory => {
             let body = egui::Rect::from_center_size(c, vec2(r * 1.7, r * 1.0));
-            painter.rect_stroke(body, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+            painter.rect_stroke(
+                body,
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Inside,
+            );
             for i in -2..=2 {
                 let x = c.x + i as f32 * r * 0.3;
                 painter.line_segment([pos2(x, body.top()), pos2(x, body.top() - r * 0.2)], thin);
-                painter.line_segment([pos2(x, body.bottom()), pos2(x, body.bottom() + r * 0.2)], thin);
+                painter.line_segment(
+                    [pos2(x, body.bottom()), pos2(x, body.bottom() + r * 0.2)],
+                    thin,
+                );
             }
         }
         Icon::Disk => {
@@ -3139,15 +3508,27 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
                 })
                 .collect();
             painter.add(Shape::line(pts, stroke));
-            painter.line_segment([pos2(c.x, c.y - r * 0.95), pos2(c.x, c.y - r * 0.15)], stroke);
+            painter.line_segment(
+                [pos2(c.x, c.y - r * 0.95), pos2(c.x, c.y - r * 0.15)],
+                stroke,
+            );
         }
         Icon::Layers => {
             painter.add(Shape::closed_line(
-                vec![pos2(c.x, c.y - r * 0.8), pos2(c.x + r * 0.9, c.y - r * 0.2), pos2(c.x, c.y + r * 0.4), pos2(c.x - r * 0.9, c.y - r * 0.2)],
+                vec![
+                    pos2(c.x, c.y - r * 0.8),
+                    pos2(c.x + r * 0.9, c.y - r * 0.2),
+                    pos2(c.x, c.y + r * 0.4),
+                    pos2(c.x - r * 0.9, c.y - r * 0.2),
+                ],
                 stroke,
             ));
             painter.add(Shape::line(
-                vec![pos2(c.x - r * 0.9, c.y + r * 0.25), pos2(c.x, c.y + r * 0.85), pos2(c.x + r * 0.9, c.y + r * 0.25)],
+                vec![
+                    pos2(c.x - r * 0.9, c.y + r * 0.25),
+                    pos2(c.x, c.y + r * 0.85),
+                    pos2(c.x + r * 0.9, c.y + r * 0.25),
+                ],
                 thin,
             ));
         }
@@ -3160,7 +3541,13 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
                 })
                 .collect();
             painter.add(Shape::line(pts, stroke));
-            painter.line_segment([pos2(c.x - r * 0.5, c.y + r * 0.7), pos2(c.x + r * 0.5, c.y - r * 0.6)], thin);
+            painter.line_segment(
+                [
+                    pos2(c.x - r * 0.5, c.y + r * 0.7),
+                    pos2(c.x + r * 0.5, c.y - r * 0.6),
+                ],
+                thin,
+            );
         }
         Icon::Sparkle => {
             painter.add(Shape::convex_polygon(
@@ -3187,7 +3574,11 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
                 .collect();
             painter.add(Shape::line(pts, stroke));
             painter.add(Shape::line(
-                vec![pos2(c.x + r * 0.25, c.y - r * 0.8), pos2(c.x + r * 0.55, c.y), pos2(c.x + r * 0.25, c.y + r * 0.8)],
+                vec![
+                    pos2(c.x + r * 0.25, c.y - r * 0.8),
+                    pos2(c.x + r * 0.55, c.y),
+                    pos2(c.x + r * 0.25, c.y + r * 0.8),
+                ],
                 stroke,
             ));
         }
@@ -3199,7 +3590,10 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
                 })
                 .collect();
             painter.add(Shape::line(pts, stroke));
-            painter.line_segment([c + vec2(0.0, r * 0.25), c + vec2(r * 0.45, -r * 0.35)], Stroke::new(1.8, color));
+            painter.line_segment(
+                [c + vec2(0.0, r * 0.25), c + vec2(r * 0.45, -r * 0.35)],
+                Stroke::new(1.8, color),
+            );
             painter.circle_filled(c + vec2(0.0, r * 0.25), 2.2, color);
         }
         Icon::Grid => {
@@ -3209,7 +3603,12 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
                         c + vec2(dx * r * 0.42, dy * r * 0.42),
                         vec2(r * 0.58, r * 0.58),
                     );
-                    painter.rect_stroke(rr, CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
+                    painter.rect_stroke(
+                        rr,
+                        CornerRadius::same(2),
+                        stroke,
+                        egui::StrokeKind::Inside,
+                    );
                 }
             }
         }
@@ -3228,8 +3627,6 @@ fn paint_icon(painter: &egui::Painter, rect: egui::Rect, color: Color32, icon: I
         }
     }
 }
-
-
 
 fn pct_to_pwm(pct: u8) -> u8 {
     ((pct as u16 * 255 + 50) / 100) as u8
@@ -3286,8 +3683,10 @@ fn direction_name(d: u8) -> &'static str {
 
 fn fan_graph(ui: &mut egui::Ui, draft: &FanDraft, current: Option<f32>) {
     let height = 142.0;
-    let (response, painter) =
-        ui.allocate_painter(egui::vec2(ui.available_width(), height), egui::Sense::hover());
+    let (response, painter) = ui.allocate_painter(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::hover(),
+    );
     let rect = response.rect.shrink2(egui::vec2(34.0, 14.0));
     painter.rect_filled(response.rect, CornerRadius::same(9), BG);
     painter.rect_stroke(
@@ -3299,7 +3698,8 @@ fn fan_graph(ui: &mut egui::Ui, draft: &FanDraft, current: Option<f32>) {
 
     let t_min = 20.0f32;
     let t_max = 110.0f32;
-    let x_of = |t: f32| rect.left() + ((t - t_min) / (t_max - t_min)).clamp(0.0, 1.0) * rect.width();
+    let x_of =
+        |t: f32| rect.left() + ((t - t_min) / (t_max - t_min)).clamp(0.0, 1.0) * rect.width();
     let y_of = |p: f32| rect.bottom() - (p / 100.0).clamp(0.0, 1.0) * rect.height();
 
     let grid = Color32::from_rgb(30, 30, 38);
@@ -3443,7 +3843,11 @@ const GPU_MODES: &[(&str, &str, &str)] = &[
     ("ultimate", "Ultimate", "Solo dGPU, massime prestazioni"),
     ("standard", "Standard", "Hybrid / Optimus"),
     ("eco", "Eco", "dGPU off, massima autonomia"),
-    ("optimized", "Ottimizzato", "Hybrid con risparmio automatico"),
+    (
+        "optimized",
+        "Ottimizzato",
+        "Hybrid con risparmio automatico",
+    ),
 ];
 
 const AURA_MODES: &[(&str, u8)] = &[

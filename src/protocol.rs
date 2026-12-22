@@ -20,7 +20,9 @@ pub struct Request {
 pub enum Command {
     /// Legge tutto lo stato hardware.
     State,
-    SetKbdBrightness { value: u8 },
+    SetKbdBrightness {
+        value: u8,
+    },
     /// Applica un effetto Aura globale (la tastiera non supporta le zone).
     SetAura {
         mode: u8,
@@ -29,19 +31,41 @@ pub enum Command {
         speed: u8,
         direction: u8,
     },
-    SetDisplayBrightness { value: u32 },
-    SetFanCurve { fan: u8, points: Vec<CurvePoint>, enabled: bool },
-    SetProfile { profile: String },
+    SetDisplayBrightness {
+        value: u32,
+    },
+    SetFanCurve {
+        fan: u8,
+        points: Vec<CurvePoint>,
+        enabled: bool,
+    },
+    SetProfile {
+        profile: String,
+    },
     /// Modalità operativa stile Armoury Crate: windows, silent, performance, turbo, manual.
-    SetOperatingMode { mode: String },
+    SetOperatingMode {
+        mode: String,
+    },
     /// Modalità GPU: ultimate, standard, eco, optimized.
-    SetGpuMode { mode: String },
+    SetGpuMode {
+        mode: String,
+    },
     /// Limiti CPU in watt (5 = auto firmware).
-    SetPpt { spl: u8, sppt: u8, fppt: u8 },
+    SetPpt {
+        spl: u8,
+        sppt: u8,
+        fppt: u8,
+    },
     /// Limiti GPU NVIDIA.
-    SetNvLimits { temp_target: u8, dynamic_boost: u8 },
+    SetNvLimits {
+        temp_target: u8,
+        dynamic_boost: u8,
+    },
     /// Offset clock NVIDIA in MHz (base/memory).
-    SetGpuOffsets { base_clock: i32, memory_clock: i32 },
+    SetGpuOffsets {
+        base_clock: i32,
+        memory_clock: i32,
+    },
     /// Salva il profilo manuale per la sorgente indicata ("ac" o "battery").
     SaveManualProfile {
         source: String,
@@ -53,13 +77,27 @@ pub enum Command {
         sppt: u8,
         fppt: u8,
     },
-    SetManualEnabled { enabled: bool },
-    SetChargeLimit { value: u8 },
-    SetPanelOverdrive { value: bool },
-    SetBootSound { value: bool },
-    SetDgpuDisabled { value: bool },
-    SetGpuMux { value: u8 },
-    SetCpuBoost { value: bool },
+    SetManualEnabled {
+        enabled: bool,
+    },
+    SetChargeLimit {
+        value: u8,
+    },
+    SetPanelOverdrive {
+        value: bool,
+    },
+    SetBootSound {
+        value: bool,
+    },
+    SetDgpuDisabled {
+        value: bool,
+    },
+    SetGpuMux {
+        value: u8,
+    },
+    SetCpuBoost {
+        value: bool,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,11 +110,21 @@ pub struct Response {
 
 impl Response {
     pub fn ok(id: u64, state: State) -> Self {
-        Self { id, ok: true, error: None, state: Some(state) }
+        Self {
+            id,
+            ok: true,
+            error: None,
+            state: Some(state),
+        }
     }
 
     pub fn err(id: u64, error: impl Into<String>) -> Self {
-        Self { id, ok: false, error: Some(error.into()), state: None }
+        Self {
+            id,
+            ok: false,
+            error: Some(error.into()),
+            state: None,
+        }
     }
 }
 
@@ -282,11 +330,31 @@ impl Default for ManualProfile {
 
 fn default_curve(fan: u8) -> Vec<CurvePoint> {
     let base: [(u8, u8); 8] = if fan == 1 {
-        [(40, 0), (50, 30), (60, 50), (70, 80), (78, 120), (84, 160), (90, 200), (96, 255)]
+        [
+            (40, 0),
+            (50, 30),
+            (60, 50),
+            (70, 80),
+            (78, 120),
+            (84, 160),
+            (90, 200),
+            (96, 255),
+        ]
     } else {
-        [(40, 0), (50, 40), (60, 60), (70, 90), (78, 130), (84, 170), (90, 210), (96, 255)]
+        [
+            (40, 0),
+            (50, 40),
+            (60, 60),
+            (70, 90),
+            (78, 130),
+            (84, 170),
+            (90, 210),
+            (96, 255),
+        ]
     };
-    base.iter().map(|&(temp, pwm)| CurvePoint { temp, pwm }).collect()
+    base.iter()
+        .map(|&(temp, pwm)| CurvePoint { temp, pwm })
+        .collect()
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -154,8 +154,7 @@ fn fw_attr(name: &str) -> Option<String> {
 }
 
 fn fw_attr_available(name: &str) -> bool {
-    Path::new(&format!("{FW_ATTRS}/{name}/current_value")).exists()
-        && fw_attr(name).is_some()
+    Path::new(&format!("{FW_ATTRS}/{name}/current_value")).exists() && fw_attr(name).is_some()
 }
 
 fn set_fw_attr(name: &str, value: &str) -> HwResult<()> {
@@ -167,7 +166,11 @@ fn ac_online() -> bool {
 }
 
 fn source_name() -> &'static str {
-    if ac_online() { "ac" } else { "battery" }
+    if ac_online() {
+        "ac"
+    } else {
+        "battery"
+    }
 }
 
 /// Cerca l'hidraw del controller RGB della tastiera (0b05:19b6).
@@ -175,7 +178,9 @@ fn find_hidraw() -> Option<PathBuf> {
     for entry in fs::read_dir("/sys/class/hidraw").ok()?.flatten() {
         let name = entry.file_name();
         let uevent = entry.path().join("device/uevent");
-        let Ok(text) = fs::read_to_string(&uevent) else { continue };
+        let Ok(text) = fs::read_to_string(&uevent) else {
+            continue;
+        };
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("HID_ID=") {
                 let parts: Vec<&str> = rest.split(':').collect();
@@ -197,15 +202,15 @@ fn write_padded(f: &mut File, data: &[u8]) -> HwResult<()> {
     let mut buf = [0u8; 64];
     let len = data.len().min(64);
     buf[..len].copy_from_slice(&data[..len]);
-    f.write_all(&buf).map_err(|e| format!("scrittura hidraw: {e}"))
+    f.write_all(&buf)
+        .map_err(|e| format!("scrittura hidraw: {e}"))
 }
 
 /// Effetto Aura globale. La struttura del pacchetto è quella usata da asusctl:
 /// [0x5d, 0xb3, zone, mode, r, g, b, speed, direction, 0, r2, g2, b2, ...]
 fn apply_aura(cfg: &AuraState) -> HwResult<()> {
-    let path = find_hidraw().ok_or_else(|| {
-        "controller RGB non trovato (hidraw 0b05:19b6 assente)".to_string()
-    })?;
+    let path = find_hidraw()
+        .ok_or_else(|| "controller RGB non trovato (hidraw 0b05:19b6 assente)".to_string())?;
     let mut f = OpenOptions::new()
         .read(true)
         .write(true)
@@ -331,7 +336,8 @@ fn adopt_current_settings(cfg: &mut DaemonConfig) -> bool {
         }
     }
     if cfg.panel_overdrive.is_none() {
-        if let Some(v) = fw_attr("panel_overdrive").or_else(|| read_opt(format!("{WMI}/panel_od"))) {
+        if let Some(v) = fw_attr("panel_overdrive").or_else(|| read_opt(format!("{WMI}/panel_od")))
+        {
             cfg.panel_overdrive = Some(v == "1");
             changed = true;
         }
@@ -345,7 +351,8 @@ fn adopt_current_settings(cfg: &mut DaemonConfig) -> bool {
     changed
 }
 
-fn load_config() -> DaemonConfig {    let mut cfg: DaemonConfig = fs::read_to_string(CONFIG_PATH)
+fn load_config() -> DaemonConfig {
+    let mut cfg: DaemonConfig = fs::read_to_string(CONFIG_PATH)
         .ok()
         .and_then(|s| serde_json::from_str(&s).ok())
         .unwrap_or_default();
@@ -365,9 +372,11 @@ fn os_name() -> String {
     fs::read_to_string("/etc/os-release")
         .ok()
         .and_then(|s| {
-            s.lines()
-                .find(|l| l.starts_with("PRETTY_NAME="))
-                .map(|l| l.trim_start_matches("PRETTY_NAME=").trim_matches('"').to_string())
+            s.lines().find(|l| l.starts_with("PRETTY_NAME=")).map(|l| {
+                l.trim_start_matches("PRETTY_NAME=")
+                    .trim_matches('"')
+                    .to_string()
+            })
         })
         .unwrap_or_else(|| "Linux".to_string())
 }
@@ -415,12 +424,16 @@ fn cpu_times() -> Option<(u64, u64)> {
 }
 
 fn cpu_freq_mhz() -> f32 {
-    let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") else { return 0.0 };
+    let Ok(entries) = fs::read_dir("/sys/devices/system/cpu") else {
+        return 0.0;
+    };
     let mut sum = 0f32;
     let mut count = 0f32;
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().to_string();
-        let Some(num) = name.strip_prefix("cpu") else { continue };
+        let Some(num) = name.strip_prefix("cpu") else {
+            continue;
+        };
         if num.is_empty() || !num.chars().all(|c| c.is_ascii_digit()) {
             continue;
         }
@@ -438,7 +451,11 @@ fn cpu_freq_mhz() -> f32 {
         let mut n = 0f32;
         for line in text.lines() {
             if let Some(rest) = line.strip_prefix("cpu MHz") {
-                if let Some(v) = rest.split(':').nth(1).and_then(|v| v.trim().parse::<f32>().ok()) {
+                if let Some(v) = rest
+                    .split(':')
+                    .nth(1)
+                    .and_then(|v| v.trim().parse::<f32>().ok())
+                {
                     sum += v;
                     n += 1.0;
                 }
@@ -452,14 +469,24 @@ fn cpu_freq_mhz() -> f32 {
 }
 
 fn memory_state() -> MemoryState {
-    let Ok(text) = fs::read_to_string("/proc/meminfo") else { return MemoryState::default() };
+    let Ok(text) = fs::read_to_string("/proc/meminfo") else {
+        return MemoryState::default();
+    };
     let mut total_kb = 0u64;
     let mut avail_kb = 0u64;
     for line in text.lines() {
         if let Some(rest) = line.strip_prefix("MemTotal:") {
-            total_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            total_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
         } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
-            avail_kb = rest.split_whitespace().next().and_then(|v| v.parse().ok()).unwrap_or(0);
+            avail_kb = rest
+                .split_whitespace()
+                .next()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
         }
     }
     MemoryState {
@@ -496,7 +523,9 @@ fn keyboard_state(has_rgb: bool) -> KeyboardState {
 }
 
 fn fan_states() -> Vec<FanState> {
-    let Some(base) = hwmon_by_name("asus") else { return Vec::new() };
+    let Some(base) = hwmon_by_name("asus") else {
+        return Vec::new();
+    };
     let curve = hwmon_by_name("asus_custom_fan_curve");
     let mut out = Vec::new();
 
@@ -529,18 +558,44 @@ fn fan_states() -> Vec<FanState> {
             points = defaults_for(fan);
         }
 
-        out.push(FanState { fan, label, rpm, custom, points });
+        out.push(FanState {
+            fan,
+            label,
+            rpm,
+            custom,
+            points,
+        });
     }
     out
 }
 
 fn defaults_for(fan: u8) -> Vec<CurvePoint> {
     let base: [(u8, u8); 8] = if fan == 1 {
-        [(40, 0), (50, 30), (60, 50), (70, 80), (78, 120), (84, 160), (90, 200), (96, 255)]
+        [
+            (40, 0),
+            (50, 30),
+            (60, 50),
+            (70, 80),
+            (78, 120),
+            (84, 160),
+            (90, 200),
+            (96, 255),
+        ]
     } else {
-        [(40, 0), (50, 40), (60, 60), (70, 90), (78, 130), (84, 170), (90, 210), (96, 255)]
+        [
+            (40, 0),
+            (50, 40),
+            (60, 60),
+            (70, 90),
+            (78, 130),
+            (84, 170),
+            (90, 210),
+            (96, 255),
+        ]
     };
-    base.iter().map(|&(temp, pwm)| CurvePoint { temp, pwm }).collect()
+    base.iter()
+        .map(|&(temp, pwm)| CurvePoint { temp, pwm })
+        .collect()
 }
 
 fn profile_state() -> ProfileState {
@@ -574,7 +629,12 @@ fn ppt_state() -> PptState {
     let spl = read_num::<u8>(format!("{WMI}/ppt_pl1_spl")).unwrap_or(5);
     let sppt = read_num::<u8>(format!("{WMI}/ppt_pl2_sppt")).unwrap_or(5);
     let fppt = read_num::<u8>(format!("{WMI}/ppt_fppt")).unwrap_or(5);
-    PptState { spl, sppt, fppt, auto: spl == 5 && sppt == 5 && fppt == 5 }
+    PptState {
+        spl,
+        sppt,
+        fppt,
+        auto: spl == 5 && sppt == 5 && fppt == 5,
+    }
 }
 
 fn gpu_state(cfg: &DaemonConfig) -> GpuState {
@@ -587,7 +647,9 @@ fn gpu_state(cfg: &DaemonConfig) -> GpuState {
         .map(|v| v == "1")
         .unwrap_or(false);
     let dgpu_disabled = fw_attr("dgpu_disable").as_deref() == Some("1");
-    let mux_mode = fw_attr("gpu_mux_mode").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mux_mode = fw_attr("gpu_mux_mode")
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
     let offsets = nvml::get_offsets();
     let (base_clock_offset, memory_clock_offset, offsets_supported) = match offsets {
         Some((base, mem)) => (base, mem, true),
@@ -615,7 +677,9 @@ fn gpu_state(cfg: &DaemonConfig) -> GpuState {
         mux_mode,
         panel_overdrive,
         boot_sound,
-        charge_mode: fw_attr("charge_mode").and_then(|v| v.parse().ok()).unwrap_or(1),
+        charge_mode: fw_attr("charge_mode")
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1),
         pending_reboot: read_opt(format!("{FW_ATTRS}/pending_reboot"))
             .map(|v| v == "1")
             .unwrap_or(false),
@@ -654,7 +718,11 @@ fn backlight_state() -> Option<BacklightState> {
 fn temp_label(module: &str, index: u32, explicit: Option<String>) -> String {
     match module {
         "k10temp" => {
-            if index == 1 { "CPU Tctl".into() } else { format!("CPU CCD{index}") }
+            if index == 1 {
+                "CPU Tctl".into()
+            } else {
+                format!("CPU CCD{index}")
+            }
         }
         "amdgpu" => match index {
             1 => "iGPU edge".into(),
@@ -676,20 +744,30 @@ fn temp_label(module: &str, index: u32, explicit: Option<String>) -> String {
 
 fn temps() -> Vec<TempReading> {
     let mut out: Vec<TempReading> = Vec::new();
-    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else { return out };
+    let Ok(entries) = fs::read_dir("/sys/class/hwmon") else {
+        return out;
+    };
 
     for entry in entries.flatten() {
         let dir = entry.path();
         let module = read_opt(dir.join("name")).unwrap_or_default();
-        let Ok(files) = fs::read_dir(&dir) else { continue };
+        let Ok(files) = fs::read_dir(&dir) else {
+            continue;
+        };
         for f in files.flatten() {
             let fname = f.file_name().to_string_lossy().to_string();
-            let Some(stem) = fname.strip_suffix("_input") else { continue };
+            let Some(stem) = fname.strip_suffix("_input") else {
+                continue;
+            };
             if !stem.starts_with("temp") {
                 continue;
             }
-            let Ok(index) = stem.trim_start_matches("temp").parse::<u32>() else { continue };
-            let Some(milli) = read_num::<i64>(f.path()) else { continue };
+            let Ok(index) = stem.trim_start_matches("temp").parse::<u32>() else {
+                continue;
+            };
+            let Some(milli) = read_num::<i64>(f.path()) else {
+                continue;
+            };
             let celsius = milli as f32 / 1000.0;
             if !(0.0..150.0).contains(&celsius) {
                 continue;
@@ -775,13 +853,23 @@ fn validate_curve(points: &[CurvePoint]) -> Result<(), String> {
     let mut prev_pwm = 0u8;
     for (i, p) in points.iter().enumerate() {
         if p.temp > 120 {
-            return Err(format!("punto {}: temperatura troppo alta ({}°C)", i + 1, p.temp));
+            return Err(format!(
+                "punto {}: temperatura troppo alta ({}°C)",
+                i + 1,
+                p.temp
+            ));
         }
         if p.temp < prev_temp {
-            return Err(format!("punto {}: le temperature devono essere crescenti", i + 1));
+            return Err(format!(
+                "punto {}: le temperature devono essere crescenti",
+                i + 1
+            ));
         }
         if p.pwm < prev_pwm {
-            return Err(format!("punto {}: i valori PWM devono essere crescenti", i + 1));
+            return Err(format!(
+                "punto {}: i valori PWM devono essere crescenti",
+                i + 1
+            ));
         }
         prev_temp = p.temp;
         prev_pwm = p.pwm;
@@ -858,11 +946,15 @@ impl Hardware {
     /// l'utente potrebbe aver appena modificato.
     pub fn retry_gpu_settings(&self) {
         let mut errors = Vec::new();
-        if let Err(e) = self.write_nv_limits(self.config.nv_temp_target, self.config.nv_dynamic_boost) {
+        if let Err(e) =
+            self.write_nv_limits(self.config.nv_temp_target, self.config.nv_dynamic_boost)
+        {
             errors.push(format!("limiti NVIDIA: {e}"));
         }
         if self.config.gpu_base_offset != 0 || self.config.gpu_memory_offset != 0 {
-            if let Err(e) = nvml::set_offsets(self.config.gpu_base_offset, self.config.gpu_memory_offset) {
+            if let Err(e) =
+                nvml::set_offsets(self.config.gpu_base_offset, self.config.gpu_memory_offset)
+            {
                 errors.push(format!("offset GPU: {e}"));
             }
         }
@@ -900,8 +992,16 @@ impl Hardware {
         }
 
         let fans = [
-            (1u8, self.config.fan_cpu.as_deref(), self.config.fan_cpu_enabled),
-            (2, self.config.fan_gpu.as_deref(), self.config.fan_gpu_enabled),
+            (
+                1u8,
+                self.config.fan_cpu.as_deref(),
+                self.config.fan_cpu_enabled,
+            ),
+            (
+                2,
+                self.config.fan_gpu.as_deref(),
+                self.config.fan_gpu_enabled,
+            ),
         ];
         for (fan, points, enabled) in fans {
             if enabled != Some(true) {
@@ -913,11 +1013,15 @@ impl Hardware {
             }
         }
 
-        if let Err(e) = self.write_nv_limits(self.config.nv_temp_target, self.config.nv_dynamic_boost) {
+        if let Err(e) =
+            self.write_nv_limits(self.config.nv_temp_target, self.config.nv_dynamic_boost)
+        {
             errors.push(format!("limiti NVIDIA: {e}"));
         }
         if self.config.gpu_base_offset != 0 || self.config.gpu_memory_offset != 0 {
-            if let Err(e) = nvml::set_offsets(self.config.gpu_base_offset, self.config.gpu_memory_offset) {
+            if let Err(e) =
+                nvml::set_offsets(self.config.gpu_base_offset, self.config.gpu_memory_offset)
+            {
                 errors.push(format!("offset GPU: {e}"));
             }
         }
@@ -991,7 +1095,10 @@ impl Hardware {
         self.cpu_prev = now;
         self.last_state_at = Instant::now();
 
-        let cpu = CpuState { freq_mhz: cpu_freq_mhz(), usage_pct };
+        let cpu = CpuState {
+            freq_mhz: cpu_freq_mhz(),
+            usage_pct,
+        };
 
         State {
             system: system_info(cpu_boost()),
@@ -1032,7 +1139,14 @@ impl Hardware {
         save_config(&self.config)
     }
 
-    pub fn set_aura(&mut self, mode: u8, colour1: [u8; 3], colour2: [u8; 3], speed: u8, direction: u8) -> HwResult<()> {
+    pub fn set_aura(
+        &mut self,
+        mode: u8,
+        colour1: [u8; 3],
+        colour2: [u8; 3],
+        speed: u8,
+        direction: u8,
+    ) -> HwResult<()> {
         if mode > 12 || mode == 9 {
             return Err(format!("modalità Aura non valida: {mode}"));
         }
@@ -1042,7 +1156,13 @@ impl Hardware {
         if direction > 3 {
             return Err(format!("direzione Aura non valida: {direction}"));
         }
-        let cfg = AuraState { mode, colour1, colour2, speed, direction };
+        let cfg = AuraState {
+            mode,
+            colour1,
+            colour2,
+            speed,
+            direction,
+        };
         apply_aura(&cfg)?;
         self.aura = cfg;
         save_aura(&self.aura);
@@ -1052,7 +1172,10 @@ impl Hardware {
     fn write_display_brightness(&self, value: u32) -> HwResult<()> {
         let bl = backlight_state().ok_or_else(|| "backlight non trovato".to_string())?;
         let p = backlight_path().ok_or_else(|| "backlight non trovato".to_string())?;
-        write_str(p.join("brightness"), &value.min(bl.max_brightness).to_string())
+        write_str(
+            p.join("brightness"),
+            &value.min(bl.max_brightness).to_string(),
+        )
     }
 
     pub fn set_display_brightness(&mut self, value: u32) -> HwResult<()> {
@@ -1079,10 +1202,16 @@ impl Hardware {
         validate_curve(points)?;
 
         for (i, p) in points.iter().enumerate() {
-            write_str(curve.join(format!("pwm{fan}_auto_point{}_pwm", i + 1)), &p.pwm.to_string())?;
+            write_str(
+                curve.join(format!("pwm{fan}_auto_point{}_pwm", i + 1)),
+                &p.pwm.to_string(),
+            )?;
         }
         for (i, p) in points.iter().enumerate() {
-            write_str(curve.join(format!("pwm{fan}_auto_point{}_temp", i + 1)), &p.temp.to_string())?;
+            write_str(
+                curve.join(format!("pwm{fan}_auto_point{}_temp", i + 1)),
+                &p.temp.to_string(),
+            )?;
         }
         write_str(curve.join(format!("pwm{fan}_enable")), "1")
     }
@@ -1127,7 +1256,11 @@ impl Hardware {
         self.config.fan_cpu_enabled = Some(false);
         self.config.fan_gpu_enabled = Some(false);
         let _ = save_config(&self.config);
-        if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     pub fn set_profile(&mut self, profile: &str) -> HwResult<()> {
@@ -1315,12 +1448,19 @@ impl Hardware {
         if let Err(e) = self.write_nv_limits(profile.nv_temp_target, profile.nv_dynamic_boost) {
             errors.push(format!("NVIDIA: {e}"));
         }
-        if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
     }
 
     pub fn set_charge_limit(&mut self, value: u8) -> HwResult<()> {
         let v = value.clamp(20, 100);
-        write_str(format!("{BAT}/charge_control_end_threshold"), &v.to_string())?;
+        write_str(
+            format!("{BAT}/charge_control_end_threshold"),
+            &v.to_string(),
+        )?;
         self.config.charge_limit = v;
         save_config(&self.config)
     }
