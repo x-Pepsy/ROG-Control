@@ -12,13 +12,23 @@ if [[ $EUID -ne 0 ]]; then
     TARGET_USER="$(id -un)"
 fi
 
+missing=()
+for lib in fontconfig wayland-client xkbcommon-x11 x11-xcb openssl libzstd; do
+    pkg-config --exists "$lib" 2>/dev/null || missing+=("$lib")
+done
+if [[ ${#missing[@]} -gt 0 ]] || ! command -v clang >/dev/null; then
+    echo "Mancano clang o alcune librerie per compilare l'interfaccia: ${missing[*]}" >&2
+    echo "Su Ubuntu e Debian si installano con:" >&2
+    echo "  sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev \\" >&2
+    echo "      libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1" >&2
+    exit 1
+fi
+
 echo "==> Compilazione release"
-cargo build --release --locked
-# L'interfaccia nuova (gui/) non è ancora completa: si installa la precedente.
-cargo build --release --locked --manifest-path legacy/Cargo.toml
+cargo build --release --locked --workspace
 
 echo "==> Installazione binari in /usr/local/bin"
-$SUDO install -Dm755 legacy/target/release/rog-control /usr/local/bin/rog-control
+$SUDO install -Dm755 target/release/rog-control /usr/local/bin/rog-control
 $SUDO install -Dm755 target/release/rog-control-daemon /usr/local/bin/rog-control-daemon
 
 echo "==> Gruppo $GROUP"

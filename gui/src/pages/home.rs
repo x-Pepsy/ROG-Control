@@ -1,8 +1,7 @@
 use gpui_kit::assets::IconName;
 use gpui_kit::component::{
-    ActiveTheme, Disableable, Icon, Sizable, h_flex,
-    slider::{Slider, SliderEvent, SliderState},
-    switch::Switch,
+    ActiveTheme, Icon, Sizable, h_flex,
+    slider::SliderEvent,
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -10,22 +9,18 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use rog_control::protocol::*;
 
-use crate::backend::Backend;
+use crate::aura::{hex, uses};
+use crate::backend::{Backend, send};
 use crate::history::{Metric, cpu_temp, gpu_temp};
-use crate::text::{self, MODES, number};
+use crate::pages::modes;
+use crate::text::{self, number};
 use crate::theme::heat;
-use crate::ui::{Card, Gauge, Series, Sparkline, Trend, bar, meter, muted, pill, row};
-
-/// Sotto questa larghezza della finestra la colonna destra scende in fondo.
-const WIDE: Pixels = px(1180.);
+use crate::ui::{
+    Card, Gauge, Level, Series, Sparkline, Toggle, Trend, WIDE, bar, heading, meter, muted, paint,
+    pill, row,
+};
 
 const TRENDS: [&str; 3] = ["Temperature", "Utilizzo", "Ventole"];
-
-/// Cursore collegato a un valore del demone. Il comando parte al rilascio.
-struct Level {
-    slider: Entity<SliderState>,
-    dragging: bool,
-}
 
 #[derive(Clone, Copy)]
 enum LevelKind {
@@ -47,19 +42,16 @@ impl Home {
             this.sync(window, cx);
             cx.notify();
         })];
-        let mut level = |kind: LevelKind, min: f32, max: f32, cx: &mut Context<Self>| {
-            let slider = cx.new(|_| SliderState::new().min(min).max(max).step(1.));
-            subscriptions.push(cx.subscribe(&slider, move |this, _, event, cx| {
+        let mut level = |kind: LevelKind, cx: &mut Context<Self>| {
+            let level = Level::new(cx);
+            subscriptions.push(cx.subscribe(&level.slider, move |this, _, event, cx| {
                 this.slide(kind, event, cx)
             }));
-            Level {
-                slider,
-                dragging: false,
-            }
+            level
         };
         Self {
-            display: level(LevelKind::Display, 1., 100., cx),
-            keyboard: level(LevelKind::Keyboard, 0., 3., cx),
+            display: level(LevelKind::Display, cx),
+            keyboard: level(LevelKind::Keyboard, cx),
             backend,
             trend: 0,
             _subscriptions: subscriptions,
@@ -72,22 +64,13 @@ impl Home {
         let Some(state) = backend.state().filter(|_| !backend.busy()) else {
             return;
         };
-        let mut set = |level: &Level, value: f32, max: f32| {
-            let slider = level.slider.read(cx);
-            let current = (slider.value().start(), slider.max_value());
-            if !level.dragging && current != (value, max) {
-                level.slider.update(cx, |slider, cx| {
-                    slider.set_max(max, window, cx);
-                    slider.set_value(value, window, cx);
-                });
-            }
-        };
         if let Some(backlight) = &state.backlight {
-            set(&self.display, f32::from(backlight.percent.max(1)), 100.);
+            let percent = i32::from(backlight.percent.max(1));
+            self.display.set(percent, 1, 100, window, cx);
         }
         if let Some(k) = &state.keyboard {
-            let max = f32::from(k.max_brightness.max(1));
-            set(&self.keyboard, f32::from(k.brightness), max);
+            let (level, max) = (i32::from(k.brightness), i32::from(k.max_brightness));
+            self.keyboard.set(level, 0, max, window, cx);
         }
     }
 
@@ -96,9 +79,8 @@ impl Home {
             LevelKind::Display => &mut self.display,
             LevelKind::Keyboard => &mut self.keyboard,
         };
-        level.dragging = matches!(event, SliderEvent::Change(_));
-        if let SliderEvent::Release(value) = event {
-            let value = value.start().round() as u8;
+        if let Some(value) = level.track(event) {
+            let value = value as u8;
             let (command, done) = match kind {
                 LevelKind::Display => (
                     Command::SetDisplayBrightness { percent: value },
@@ -113,14 +95,9 @@ impl Home {
                     format!("Retroilluminazione al livello {value}"),
                 ),
             };
-            self.send(command, done, cx);
+            send(&self.backend, command, done, cx);
         }
         cx.notify();
-    }
-
-    fn send(&self, command: Command, done: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.backend
-            .update(cx, |backend, cx| backend.send(command, done, cx));
     }
 
     fn series(&self, name: &str, metric: Metric, color: Hsla, cx: &App) -> Series {
@@ -144,24 +121,11 @@ impl Home {
         h_flex()
             .justify_between()
             .gap_4()
-            .child(
-                v_flex()
-                    .min_w_0()
-                    .gap_1()
-                    .child(
-                        div()
-                            .truncate()
-                            .text_xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(model_name(system)),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("Acceso da {}", text::uptime(system.uptime_secs))),
-                    ),
-            )
+            .child(heading(
+                model_name(system),
+                format!("Acceso da {}", text::uptime(system.uptime_secs)),
+                cx,
+            ))
             .child(h_flex().gap_2().child(power).when(
                 state.gpu.mux_available || state.gpu.dgpu_available,
                 |this| {
@@ -172,74 +136,6 @@ impl Home {
                     ))
                 },
             ))
-    }
-
-    fn modes(&self, state: &State, wide: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.backend.read(cx).busy();
-        let theme = cx.theme();
-        h_flex()
-            .p_1()
-            .gap_1()
-            .items_stretch()
-            .rounded(theme.radius_lg)
-            .border_1()
-            .border_color(theme.border)
-            .bg(theme.group_box)
-            .children(MODES.iter().map(|mode| {
-                let active = state.operating_mode == mode.id;
-                let theme = cx.theme();
-                let ink = if active {
-                    theme.foreground
-                } else {
-                    theme.muted_foreground
-                };
-                let hover = theme.secondary;
-                h_flex()
-                    .when(!wide, |this| this.flex_col().items_start())
-                    .id(mode.id)
-                    .test_support()
-                    .role(Role::RadioButton)
-                    .aria_label(mode.title)
-                    .flex_1()
-                    .min_w_0()
-                    .px_3()
-                    .py(px(10.))
-                    .gap_3()
-                    .rounded(theme.radius)
-                    .border_1()
-                    .border_color(theme.transparent)
-                    .when(active, |this| {
-                        this.bg(theme.muted).border_color(theme.input)
-                    })
-                    .child(Icon::new(mode.icon).text_color(ink))
-                    .child(
-                        v_flex()
-                            .min_w_0()
-                            .max_w_full()
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_sm()
-                                    .text_color(ink)
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(mode.title),
-                            )
-                            .child(muted(mode.detail, cx).truncate()),
-                    )
-                    .when(!active && !busy, |this| {
-                        this.hover(|style| style.bg(hover)).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.send(
-                                    Command::SetOperatingMode {
-                                        mode: mode.id.to_string(),
-                                    },
-                                    format!("Modalità {} attiva", mode.title),
-                                    cx,
-                                );
-                            },
-                        ))
-                    })
-            }))
     }
 
     fn cpu(&self, state: &State, cx: &App) -> Card {
@@ -277,39 +173,7 @@ impl Home {
         let color = cx.theme().progress_bar;
         let card = Card::new(IconName::CircuitBoard, "Scheda grafica");
         let Some(n) = &state.nvidia else {
-            let (icon, title, detail) = if state.gpu.nvidia_power == "suspended" {
-                (
-                    IconName::Moon,
-                    "GPU NVIDIA a riposo",
-                    "Si riattiva da sola quando un programma la usa.",
-                )
-            } else if state.gpu.dgpu_disabled {
-                (
-                    IconName::PowerOff,
-                    "GPU dedicata disattivata",
-                    "La modalità Eco usa solo la grafica integrata.",
-                )
-            } else {
-                (
-                    IconName::CircuitBoard,
-                    "Nessun dato",
-                    "Il driver della GPU non fornisce letture.",
-                )
-            };
-            return card.child(
-                h_flex()
-                    .gap_5()
-                    .child(thermometer(gpu_temp(state), color, cx))
-                    .child(
-                        v_flex()
-                            .flex_1()
-                            .min_w_0()
-                            .gap_2()
-                            .child(Icon::new(icon).text_color(color))
-                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
-                            .child(muted(detail, cx)),
-                    ),
-            );
+            return card.child(gpu_absence(state, cx));
         };
         let limit = n.power_limit_w.max(1.);
         card.action(muted(n.name.replace("NVIDIA GeForce ", ""), cx))
@@ -564,60 +428,20 @@ impl Home {
         )
     }
 
-    fn quick(&self, state: &State, cx: &mut Context<Self>) -> Option<Card> {
+    fn quick(&self, state: &State, cx: &App) -> Option<Card> {
         let busy = self.backend.read(cx).busy();
-        let level =
-            |icon: IconName, name: &'static str, value: String, slider: &Level, cx: &App| {
-                v_flex()
-                    .gap_2()
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .text_sm()
-                            .child(
-                                Icon::new(icon)
-                                    .small()
-                                    .text_color(cx.theme().muted_foreground),
-                            )
-                            .child(div().flex_1().child(name))
-                            .child(value),
-                    )
-                    .child(
-                        Slider::new(&slider.slider)
-                            .accessibility_label(name)
-                            .disabled(busy),
-                    )
-            };
         let mut items: Vec<AnyElement> = Vec::new();
         if state.backlight.is_some() {
-            let value = self.display.slider.read(cx).value().start();
-            let value = format!("{value:.0}%");
-            items.push(
-                level(
-                    IconName::Sun,
-                    "Luminosità schermo",
-                    value,
-                    &self.display,
-                    cx,
-                )
-                .into_any_element(),
-            );
+            let value = format!("{}%", self.display.value(cx));
+            let view =
+                (self.display).view(Some(IconName::Sun), "Luminosità schermo", value, busy, cx);
+            items.push(view.into_any_element());
         }
         if state.keyboard.is_some() {
-            let value = match self.keyboard.slider.read(cx).value().start() as u8 {
-                0 => "Spenta".to_string(),
-                level => format!("Livello {level}"),
-            };
-            items.push(
-                level(
-                    IconName::Keyboard,
-                    "Luce tastiera",
-                    value,
-                    &self.keyboard,
-                    cx,
-                )
-                .into_any_element(),
-            );
+            let value = text::keyboard_level(self.keyboard.value(cx));
+            let view =
+                (self.keyboard).view(Some(IconName::Keyboard), "Luce tastiera", value, busy, cx);
+            items.push(view.into_any_element());
         }
         type Build = fn(bool) -> Command;
         let switches: [(&str, &str, IconName, Option<bool>, Build); 3] = [
@@ -645,47 +469,33 @@ impl Home {
         ];
         for (id, name, icon, value, build) in switches {
             let Some(on) = value else { continue };
-            items.push(
-                h_flex()
-                    .gap_2()
-                    .text_sm()
-                    .child(
-                        Icon::new(icon)
-                            .small()
-                            .text_color(cx.theme().muted_foreground),
-                    )
-                    .child(div().flex_1().child(name))
-                    .child(
-                        Switch::new(id)
-                            .accessibility_label(name)
-                            .checked(on)
-                            .color(cx.theme().primary)
-                            .disabled(busy)
-                            .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                                let done = if *on { "attivato" } else { "disattivato" };
-                                this.send(build(*on), format!("{name} {done}"), cx);
-                            })),
-                    )
-                    .into_any_element(),
-            );
+            let toggle = Toggle {
+                id,
+                icon,
+                name,
+                detail: "",
+                on,
+            };
+            let backend = self.backend.clone();
+            let view = toggle.view(busy, cx, move |on, _, cx| {
+                let done = if on { "attivato" } else { "disattivato" };
+                send(&backend, build(on), format!("{name} {done}"), cx);
+            });
+            items.push(view.into_any_element());
         }
         (!items.is_empty())
             .then(|| Card::new(IconName::SlidersHorizontal, "Controlli rapidi").children(items))
     }
 
     fn aura(&self, state: &State, cx: &App) -> Option<Card> {
-        state.aura_device.as_ref()?;
+        let device = state.aura_device.as_ref()?;
         let card = Card::new(IconName::Palette, "Illuminazione Aura");
         let Some(aura) = &state.aura else {
             return Some(card.child(muted("Nessun effetto ancora impostato da qui.", cx)));
         };
-        let color = |c: [u8; 3]| rgb(u32::from_be_bytes([0, c[0], c[1], c[2]]));
-        let hex = |c: [u8; 3]| format!("#{:02X}{:02X}{:02X}", c[0], c[1], c[2]);
-        // Statico, stroboscopio e flash usano un colore; respiro e stelle due.
-        let two = matches!(aura.mode, 1 | 4);
-        let generated = matches!(aura.mode, 2 | 3 | 5 | 6);
+        let colours = uses(device, aura.mode).colours;
         let strip = div().h(px(24.)).rounded(cx.theme().radius);
-        let (strip, detail) = if generated {
+        let (strip, detail) = if colours == 0 {
             let colors = [0xff3b30, 0xffcc00, 0x34c759, 0x32ade6, 0xaf52de, 0xff3b30];
             let strip = h_flex()
                 .h(px(24.))
@@ -699,16 +509,16 @@ impl Home {
                     ))
                 }));
             (strip, "Colori automatici".to_string())
-        } else if two {
+        } else if colours == 2 {
             let strip = strip.bg(linear_gradient(
                 90.,
-                linear_color_stop(color(aura.colour1), 0.),
-                linear_color_stop(color(aura.colour2), 1.),
+                linear_color_stop(paint(aura.colour1), 0.),
+                linear_color_stop(paint(aura.colour2), 1.),
             ));
             let detail = format!("{} e {}", hex(aura.colour1), hex(aura.colour2));
             (strip, detail)
         } else {
-            (strip.bg(color(aura.colour1)), hex(aura.colour1))
+            (strip.bg(paint(aura.colour1)), hex(aura.colour1))
         };
         Some(
             card.child(strip)
@@ -776,7 +586,7 @@ impl Render for Home {
             .gap_4()
             .child(self.header(state, cx))
             .when(!state.profile.choices.is_empty(), |this| {
-                this.child(self.modes(state, wide, cx))
+                this.child(modes(&self.backend, state, wide, cx))
             })
             .child(content)
             .into_any_element()
@@ -793,7 +603,7 @@ fn spinning(state: &State) -> Vec<&FanState> {
 }
 
 /// Il nome che il firmware ripete due volte ("ROG Strix G713RM_G713RM").
-fn model_name(system: &SystemInfo) -> String {
+pub fn model_name(system: &SystemInfo) -> String {
     let name = &system.model;
     match name.rsplit_once('_') {
         _ if name.is_empty() => "Computer ASUS".into(),
@@ -802,9 +612,45 @@ fn model_name(system: &SystemInfo) -> String {
     }
 }
 
-fn thermometer(temp: Option<f32>, normal: Hsla, cx: &App) -> Gauge {
+pub fn thermometer(temp: Option<f32>, normal: Hsla, cx: &App) -> Gauge {
     match temp {
         Some(t) => Gauge::new(t / 100., heat(t, normal, cx)).value(number(t, 0), "°C"),
         None => Gauge::new(0., normal).value("—", "°C"),
     }
+}
+
+/// Perché mancano le letture della GPU dedicata.
+pub fn gpu_absence(state: &State, cx: &App) -> Div {
+    let (icon, title, detail) = if state.gpu.nvidia_power == "suspended" {
+        (
+            IconName::Moon,
+            "GPU NVIDIA a riposo",
+            "Si riattiva da sola quando un programma la usa.",
+        )
+    } else if state.gpu.dgpu_disabled {
+        (
+            IconName::PowerOff,
+            "GPU dedicata disattivata",
+            "La modalità Eco usa solo la grafica integrata.",
+        )
+    } else {
+        (
+            IconName::CircuitBoard,
+            "Nessun dato",
+            "Il driver della GPU non fornisce letture.",
+        )
+    };
+    let color = cx.theme().progress_bar;
+    h_flex()
+        .gap_5()
+        .child(thermometer(gpu_temp(state), color, cx))
+        .child(
+            v_flex()
+                .flex_1()
+                .min_w_0()
+                .gap_2()
+                .child(Icon::new(icon).text_color(color))
+                .child(div().text_sm().font_weight(FontWeight::MEDIUM).child(title))
+                .child(muted(detail, cx)),
+        )
 }

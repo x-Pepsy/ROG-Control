@@ -16,6 +16,8 @@ struct Sample {
     gpu_temp: Option<f32>,
     cpu_use: Option<f32>,
     gpu_use: Option<f32>,
+    gpu_power: Option<f32>,
+    battery_power: Option<f32>,
     fans: Vec<(u8, f32)>,
 }
 
@@ -25,6 +27,8 @@ pub enum Metric {
     GpuTemp,
     CpuUse,
     GpuUse,
+    GpuPower,
+    BatteryPower,
     Fan(u8),
 }
 
@@ -44,6 +48,8 @@ impl History {
             gpu_temp: gpu_temp(state),
             cpu_use: Some(state.cpu.usage_pct),
             gpu_use: state.nvidia.as_ref().map(|n| n.util_pct),
+            gpu_power: state.nvidia.as_ref().map(|n| n.power_w),
+            battery_power: state.battery.as_ref().map(|b| b.power_now_w),
             fans: state.fans.iter().map(|f| (f.fan, f.rpm as f32)).collect(),
         });
         while (self.samples.front()).is_some_and(|s| at.duration_since(s.at) > WINDOW) {
@@ -63,6 +69,8 @@ impl History {
                 Metric::GpuTemp => sample.gpu_temp,
                 Metric::CpuUse => sample.cpu_use,
                 Metric::GpuUse => sample.gpu_use,
+                Metric::GpuPower => sample.gpu_power,
+                Metric::BatteryPower => sample.battery_power,
                 Metric::Fan(id) => sample.fans.iter().find(|f| f.0 == id).map(|f| f.1),
             };
             let age = now.duration_since(sample.at).as_secs_f32();

@@ -116,7 +116,8 @@ impl Trend {
         if peak <= self.max {
             self.max
         } else {
-            (peak / 1000.).ceil() * 1000.
+            let step = if self.max < 1000. { 40. } else { 1000. };
+            (peak / step).ceil() * step
         }
     }
 

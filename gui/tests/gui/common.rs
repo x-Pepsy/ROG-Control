@@ -1,12 +1,10 @@
-//! Interfaccia vera, disegnata senza schermo, collegata a un demone finto.
-
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui_kit::driver::Session;
 use gpui_kit::*;
 use rog_control::protocol::*;
-use rog_control_gui::{Assets, Transport};
+use rog_control_gui::{Assets, Desktop, Transport};
 
 #[derive(Default)]
 struct Shared {
@@ -66,6 +64,44 @@ impl Transport for Daemon {
             Command::SetDisplayBrightness { percent } => {
                 shared.state.backlight = Some(BacklightState { percent: *percent })
             }
+            Command::SetAura { effect } => shared.state.aura = Some(effect.clone()),
+            Command::SetGpuMode { mode } => {
+                shared.state.gpu.mode = mode.clone();
+                shared.state.gpu.pending_reboot = true;
+            }
+            Command::SetChargeLimit { value } => {
+                shared.state.battery.as_mut().unwrap().charge_limit = Some(*value)
+            }
+            Command::SetPpt { limits } => shared.state.ppt.custom = *limits,
+            Command::SetNvLimits { limits } => shared.state.gpu.nv_custom = *limits,
+            Command::SetGpuOffsets { offsets } => {
+                shared.state.gpu.base_clock_offset = offsets.base;
+                shared.state.gpu.memory_clock_offset = offsets.memory;
+            }
+            Command::SetGpuPowerLimit { watts } => {
+                let limit = shared.state.gpu.power_limit.as_mut().unwrap();
+                limit.current = watts.unwrap_or(limit.default);
+            }
+            Command::SaveManualProfile { source, profile } => {
+                let manual = &mut shared.state.manual;
+                if source == "ac" {
+                    manual.ac = profile.clone();
+                } else {
+                    manual.battery = profile.clone();
+                }
+            }
+            Command::SetFanCurve {
+                fan,
+                points,
+                enabled,
+            } => {
+                let fan = (shared.state.fans.iter_mut()).find(|f| f.fan == *fan);
+                let fan = fan.unwrap();
+                fan.custom = *enabled;
+                if *enabled {
+                    fan.points.clone_from(points);
+                }
+            }
             _ => {}
         }
         shared.commands.push(command);
@@ -93,7 +129,42 @@ fn alive(mut state: State, t: f32) -> State {
     state
 }
 
+/// Sessione X11 finta: xrandr ricorda la frequenza scelta.
+fn session(calls: Calls) -> Desktop {
+    let rate = Mutex::new("165.00".to_string());
+    Desktop {
+        run: Box::new(move |program, args| {
+            let query = matches!(args[0], "--query" | "list" | "list-props" | "-pk");
+            if !query {
+                let call = format!("{program} {}", args.join(" "));
+                calls.lock().unwrap().push(call);
+            }
+            Ok(match (program, args[0]) {
+                ("xrandr", "--query") => {
+                    let rate = rate.lock().unwrap();
+                    let rates = ["165.00", "120.00", "60.01"]
+                        .map(|r| format!("{r}{}", if *r == **rate { "*" } else { " " }));
+                    format!("eDP-1 connected\n   2560x1440  {}\n", rates.join("  "))
+                }
+                ("xrandr", _) => {
+                    *rate.lock().unwrap() = args.last().unwrap().to_string();
+                    String::new()
+                }
+                ("xinput", "list") => "ASUE120A Touchpad  id=11 [slave pointer]".into(),
+                ("xinput", "list-props") => "Device Enabled (201):\t1".into(),
+                ("xmodmap", "-pk") => " 133  0xffeb (Super_L)".into(),
+                _ => String::new(),
+            })
+        }),
+        config: None,
+        x11: true,
+    }
+}
+
+type Calls = Arc<Mutex<Vec<String>>>;
+
 pub struct Gui {
+    calls: Calls,
     cx: HeadlessAppContext,
     session: Session,
 }
@@ -107,14 +178,22 @@ impl Gui {
         );
         cx.update(rog_control_gui::init);
         let transport = daemon.clone();
-        cx.update(|cx| rog_control_gui::open(transport, size(px(width), px(height)), cx));
+        let calls = Calls::default();
+        let desktop = session(calls.clone());
+        let size = size(px(width), px(height));
+        cx.update(|cx| rog_control_gui::open(transport, desktop, size, cx));
         cx.run_until_parked();
         let window = cx
             .update(|cx| cx.windows().last().copied())
             .expect("finestra non aperta");
         let mut session = Session::new();
         session.add_window(window);
-        Self { cx, session }
+        Self { calls, cx, session }
+    }
+
+    /// Programmi della sessione lanciati dall'ultima chiamata.
+    pub fn calls(&self) -> Vec<String> {
+        std::mem::take(&mut *self.calls.lock().unwrap())
     }
 
     /// Lascia passare il tempo, al ritmo delle letture periodiche.
@@ -143,6 +222,27 @@ impl Gui {
         self.run(&format!("find {selector}"))["count"]
             .as_u64()
             .unwrap()
+    }
+
+    /// Posizione e dimensioni dell'unico elemento trovato: x, y, larghezza, altezza.
+    pub fn bounds(&mut self, selector: &str) -> [f64; 4] {
+        let reply = self.run(&format!("find {selector}"));
+        assert_eq!(reply["count"], 1, "{selector}: {reply}");
+        let bounds = &reply["elements"][0]["bounds"];
+        ["x", "y", "width", "height"].map(|key| bounds[key].as_f64().unwrap())
+    }
+
+    /// Trascina un cursore da una frazione della sua corsa a un'altra.
+    pub fn slide(&mut self, name: &str, from: f64, to: f64) {
+        let [x, y, w, h] = self.bounds(&format!("role:slider \"label:{name}\""));
+        let at = |f: f64| format!("{:.0} {:.0}", x + w * f, y + h / 2.);
+        self.run(&format!("drag {} {}", at(from), at(to)));
+    }
+
+    /// Apre una pagina dalla barra laterale.
+    pub fn page(&mut self, title: &str) {
+        self.run(&format!("click within=navigazione \"label:{title}\""));
+        self.settle();
     }
 
     /// Lascia finire le animazioni in corso.
@@ -203,6 +303,9 @@ fn computer(model: &str) -> State {
             kernel: "6.18.4".into(),
             os: "Ubuntu 26.04 LTS".into(),
             uptime_secs: 19_320,
+            hostname: "computer".into(),
+            load1: 1.42,
+            socket: SOCKET_PATH.into(),
             cpu_governor: "powersave".into(),
             cpu_boost: Some(true),
             daemon_version: "0.1.0".into(),
@@ -220,8 +323,30 @@ fn computer(model: &str) -> State {
     }
 }
 
+fn range(min: i32, max: i32) -> ValueRange {
+    ValueRange { min, max }
+}
+
 pub fn laptop() -> State {
     State {
+        limits: DeviceLimits {
+            profile: "ROG Strix G713RM".into(),
+            source: "builtin".into(),
+            ppt_supported: true,
+            fppt_supported: true,
+            ppt_spl: range(28, 90),
+            ppt_sppt: range(28, 100),
+            ppt_fppt: range(28, 125),
+            gpu_temp: range(75, 87),
+            gpu_boost: range(5, 25),
+            gpu_base: range(0, 200),
+            gpu_mem: range(0, 300),
+            ..DeviceLimits::default()
+        },
+        manual: ManualState {
+            source: "ac".into(),
+            ..ManualState::default()
+        },
         cpu: CpuState {
             freq_mhz: 4120.,
             usage_pct: 42.,
@@ -248,7 +373,7 @@ pub fn laptop() -> State {
         }),
         aura_device: Some(AuraDevice {
             kind: "keyboard".into(),
-            modes: vec![0, 1, 2, 3],
+            modes: vec![0, 1, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12],
         }),
         fans: vec![fan(1, "CPU", 3300, 8, true), fan(2, "GPU", 3700, 8, false)],
         battery: Some(BatteryState {
@@ -265,6 +390,8 @@ pub fn laptop() -> State {
             dgpu_available: true,
             mux_available: true,
             nvidia_power: "active".into(),
+            nv_limits_supported: true,
+            offsets_supported: true,
             ..GpuState::default()
         },
         backlight: Some(BacklightState { percent: 65 }),
@@ -308,15 +435,28 @@ pub fn desktop() -> State {
         },
         aura_device: Some(AuraDevice {
             kind: "motherboard".into(),
-            modes: vec![0, 1, 2, 3],
+            modes: vec![0, 1, 12, 2, 3, 4, 6, 11],
         }),
         fans: vec![
             fan(1, "Ventola 1", 880, 4, false),
             fan(2, "CPU", 1240, 4, true),
             fan(3, "Ventola 3", 0, 4, false),
         ],
+        limits: DeviceLimits {
+            source: "generic".into(),
+            gpu_base: range(-200, 250),
+            gpu_mem: range(-500, 1000),
+            ..DeviceLimits::default()
+        },
         gpu: GpuState {
             nvidia_power: "active".into(),
+            offsets_supported: true,
+            power_limit: Some(GpuPowerLimit {
+                current: 160,
+                min: 125,
+                max: 190,
+                default: 160,
+            }),
             ..GpuState::default()
         },
         temps: temps(&[("CPU Tctl", 81.), ("SYSTIN", 38.), ("NVMe Composite", 46.)]),

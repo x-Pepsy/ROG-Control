@@ -80,6 +80,16 @@ struct Job {
     success: Option<SharedString>,
 }
 
+/// Invia un comando dell'utente al demone.
+pub fn send(
+    backend: &Entity<Backend>,
+    command: Command,
+    done: impl Into<SharedString>,
+    cx: &mut App,
+) {
+    backend.update(cx, |backend, cx| backend.send(command, done, cx));
+}
+
 /// Esito di un comando dell'utente.
 pub struct Notice(pub Result<SharedString, SharedString>);
 

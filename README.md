@@ -1,6 +1,7 @@
 # ROG Control
 
-Rust (egui) application + root daemon for controlling ASUS hardware: ROG/TUF laptops
+Rust application ([gpui-kit](https://github.com/longbridge/gpui-kit), rendered on the GPU)
++ root daemon for controlling ASUS hardware: ROG/TUF laptops
 and desktop motherboards. It relies on standard Linux interfaces and enables only what
 the machine really offers.
 
@@ -21,44 +22,50 @@ See [docs/HARDWARE_TESTS.md](docs/HARDWARE_TESTS.md) for the checks to run on re
 ## Features
 
 - **Home**
-  - Armoury-Crate-style operating modes: Windows, Silent, Performance, Turbo, Manual.
-  - Live CPU/GPU, fan, memory, storage, battery and platform overview.
-- **Keyboard**
+  - Armoury-Crate-style operating modes: Automatic, Silent, Performance, Turbo, Manual.
+  - Live CPU/GPU, fan, memory, storage, battery and platform overview, with the
+    history of the last three minutes.
+- **Lighting**
   - Backlight brightness (0–3) via `/sys/class/leds/asus::kbd_backlight`.
   - **Aura RGB** via hidraw (`0b05:19b6`): static, breathe, stroboscopic, colour cycle,
     rainbow, comet, flash & dash, stars, rain, reactive, laser, wave; primary and
     secondary colour, speed and direction. Global effect only (this controller does
     not support the four zones independently).
+  - Motherboard LEDs and RGB headers on desktop boards.
+  - Animated preview; only the settings an effect really uses are shown.
 - **Fans**
   - RPM and temperature for CPU and GPU.
-  - Custom 8-point curve per fan, with chart and validation.
+  - Custom curve per fan (8 points on laptops, 4 on desktop boards), edited by dragging
+    its points or with the keyboard. Unsafe zones are marked and cannot be entered.
+  - Ready-made curves to start from.
   - Return to the BIOS automatic mode.
-- **Power**
-  - ACPI profiles: quiet / balanced / performance.
+- **Performance**
   - CPU PPT limits (SPL/SPPT/FPPT) through ASUS WMI.
-  - NVIDIA thermal target, Dynamic Boost and clock offsets (NVML).
+  - NVIDIA thermal target, Dynamic Boost and clock offsets; power limit on desktop
+    GPUs (NVML).
   - **Manual mode** with separate AC/battery profiles (fan curves, PPT, NVIDIA limits),
     applied automatically when the power source changes.
   - CPU Boost (amd-pstate).
 - **Battery**
-  - Percentage, status and power draw in watts.
+  - Percentage, status and power draw in watts, with its history.
   - **Persistent charge limit** (20–100%): restored by the daemon at every boot.
 - **GPU and display**
   - Ultimate / Standard / Eco / Optimized modes (mux + dGPU disable).
   - Panel brightness.
-  - Panel Overdrive and boot sound.
+  - Panel Overdrive.
+  - Refresh rate, and optionally a **reduced one on battery and the maximum on AC**
+    (X11, while the application is open).
 - **System**
-  - Touchpad and Windows-key toggles (X11).
-  - Screen power saver: **60 Hz on battery, maximum refresh rate on AC** (360 Hz here).
+  - Boot sound; touchpad and Windows-key toggles (X11).
   - Model, kernel, distro, uptime, load, governor.
-  - All hwmon sensors, memory/storage usage and NVIDIA statistics.
+  - All hwmon sensors, daemon status and restart.
 
 ## Architecture
 
 ```
 ┌────────────────────┐   JSON over Unix socket  ┌──────────────────────────┐
 │  rog-control (GUI) │ ───────────────────────► │ rog-control-daemon (root)│
-│  user, egui        │ ◄─────────────────────── │  sysfs / hwmon / hidraw  │
+│  user, gpui-kit    │ ◄─────────────────────── │  sysfs / hwmon / hidraw  │
 └────────────────────┘   /run/rog-control/...   └──────────────────────────┘
 ```
 
@@ -70,24 +77,24 @@ requests, power-source changes, resume from suspend and boot retries are handled
 one at a time, so no request can observe or overwrite a half-applied state.
 Every client gets its own thread with size and time limits.
 
-### New interface (in progress)
+The daemon is the root package, the interface is in `gui/`. The tests of the interface
+draw the real window without a screen against a fake daemon; set `ROG_SCREENSHOTS` to a
+folder to keep the images:
 
-`gui/` is a rewrite of the interface on [gpui-kit](https://github.com/longbridge/gpui-kit),
-rendered on the GPU through Vulkan. Only the Home page is ready, so `install.sh` still
-installs the egui one from `legacy/`. To try it next to the installed daemon:
+```bash
+cargo test                    # daemon
+cargo test -p rog-control-gui # interface
+```
+
+## Installation
+
+Requirements: Rust 1.100 or newer, `systemd`, an X11/Wayland desktop environment and a
+Vulkan driver. On Ubuntu and Debian the libraries needed to build the interface are:
 
 ```bash
 sudo apt install gcc g++ clang pkg-config libfontconfig-dev libwayland-dev \
     libxkbcommon-x11-dev libx11-xcb-dev libssl-dev libzstd-dev libvulkan1
-cargo run --release -p rog-control-gui
 ```
-
-It needs Rust 1.100 and a Vulkan driver. Its tests draw the real window without a
-screen against a fake daemon; set `ROG_SCREENSHOTS` to a folder to keep the images.
-
-## Installation
-
-Requirements: Rust (stable), `systemd`, an X11/Wayland desktop environment.
 
 ```bash
 cd rog-control
@@ -113,7 +120,7 @@ rog-control
 
 | Operating mode | Effect |
 |---|---|
-| Windows | the system decides: the daemon does not impose a profile |
+| Automatic | the system decides: the daemon does not impose a profile |
 | Silent / Performance / Turbo | holds the quiet / balanced / performance profile |
 | Manual | performance profile plus your curves and limits, separate for AC and battery |
 
@@ -230,8 +237,8 @@ backup is used. Configurations from version 1 are converted automatically.
 - GPU MUX values follow the kernel ABI: `gpu_mux_mode=0` is **Ultimate**
   (dGPU only), `1` is **Hybrid/Optimus**. Eco sets `dgpu_disable=1` and
   Hybrid mode. Changes require a reboot.
-- Touchpad, Windows key and screen power saver are desktop features: they use
-  `xinput`, `xmodmap` and `xrandr`, so they currently require an X11 session.
+- Touchpad, Windows key and refresh rate are desktop features: they use
+  `xinput`, `xmodmap` and `xrandr`, so they are hidden in a Wayland session.
 
 ## Uninstall
 
@@ -247,9 +254,9 @@ sudo systemctl daemon-reload
 
 ## Credits
 
-- [gpui-kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), used by the new interface.
+- [gpui-kit](https://github.com/longbridge/gpui-kit) (Apache-2.0), the interface toolkit.
 - **Archivo Black** font, SIL Open Font License 1.1 (`assets/OFL.txt`).
 - **Inter** font, SIL Open Font License 1.1 (`assets/OFL-Inter.txt`), reduced to three
   weights with fixed-width digits by `assets/make-fonts.py`.
-- The dark palette of the new interface follows [OpenCode](https://github.com/anomalyco/opencode) (MIT).
+- The dark palette follows [OpenCode](https://github.com/anomalyco/opencode) (MIT).
 - Aura packet layout documented by the [asusctl](https://gitlab.com/asus-linux/asusctl) project (MPL-2.0).

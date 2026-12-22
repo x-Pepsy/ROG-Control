@@ -13,18 +13,16 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::curve::validate_board;
+pub use crate::curve::BOARD_POINTS as POINTS;
 use crate::error::{HwError, HwResult, Report};
 use crate::hardware::file_name;
 use crate::protocol::{CurvePoint, FanCurve, FanState};
 use crate::store;
 use crate::sysfs::Sys;
 
-pub const POINTS: usize = 4;
 const SMART_FAN_IV: &str = "5";
 const SNAPSHOT: &str = "/var/lib/rog-control/bios-fans.json";
-/// Da quale connettore dipenda una pompa non è rilevabile: nessuna curva può
-/// scendere sotto questa velocità.
-const MIN_PERCENT: u32 = 20;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BiosFan {
@@ -121,19 +119,6 @@ pub fn states(sys: &Sys, chip: &Path, configured: &[FanCurve]) -> Vec<FanState> 
         .collect()
 }
 
-pub fn validate(points: &[CurvePoint]) -> HwResult<()> {
-    super::validate(points, POINTS)?;
-    if points
-        .iter()
-        .any(|p| u32::from(p.pwm) * 100 < MIN_PERCENT * 255)
-    {
-        return Err(HwError::invalid(format!(
-            "velocità minima {MIN_PERCENT}%: il connettore potrebbe alimentare una pompa"
-        )));
-    }
-    Ok(())
-}
-
 /// Porta le ventole allo stato voluto: curva per quelle elencate, valori del
 /// BIOS per quelle modificate in precedenza. Le altre non vengono toccate.
 pub fn apply(sys: &Sys, chip: &Path, want: &[FanCurve]) -> Report {
@@ -157,7 +142,7 @@ pub fn apply(sys: &Sys, chip: &Path, want: &[FanCurve]) -> Report {
     }
     for w in want {
         let result = take_over(sys, chip, &mut snapshot, w.fan)
-            .and_then(|()| validate(&w.points))
+            .and_then(|()| validate_board(&w.points))
             .and_then(|()| check_critical(sys, chip, w))
             .and_then(|()| write_curve(sys, chip, w.fan, &w.points, SMART_FAN_IV));
         report.add(&format!("curva ventola {}", w.fan), result);

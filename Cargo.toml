@@ -1,7 +1,5 @@
 [workspace]
 members = ["gui"]
-# Le dipendenze delle due interfacce sono incompatibili tra loro.
-exclude = ["legacy"]
 # Senza opzioni cargo lavora solo sul demone, che resta senza dipendenze grafiche.
 default-members = ["."]
 resolver = "2"

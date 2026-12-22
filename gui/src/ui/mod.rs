@@ -1,15 +1,26 @@
 //! Elementi grafici riutilizzati dalle pagine.
 
 mod card;
+mod controls;
+mod curve;
 mod gauge;
+mod leds;
+mod level;
 mod trend;
 
 pub use card::Card;
+pub use controls::{Toggle, heading, strip};
+pub use curve::{CurveEvent, CurvePlot};
 pub use gauge::Gauge;
+pub use leds::{leds, paint};
+pub use level::Level;
 pub use trend::{Series, Sparkline, Trend};
 
 use gpui_kit::component::{ActiveTheme, Icon, Sizable, h_flex, v_flex};
 use gpui_kit::*;
+
+/// Sotto questa larghezza della finestra le colonne laterali scendono in fondo.
+pub const WIDE: Pixels = px(1180.);
 
 pub fn muted(text: impl Into<SharedString>, cx: &App) -> Div {
     div()

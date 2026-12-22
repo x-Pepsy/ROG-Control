@@ -6126,6 +6126,7 @@ dependencies = [
  "async-channel",
  "gpui-kit",
  "rog-control",
+ "serde",
  "serde_json",
 ]
 

@@ -2,40 +2,42 @@
 
 use gpui_kit::SharedString;
 use gpui_kit::assets::IconName;
+use rog_control::protocol::{NvLimits, PptLimits};
 
-pub struct Mode {
+/// Voce di una scelta tra poche alternative.
+pub struct Choice {
     pub id: &'static str,
     pub title: &'static str,
     pub detail: &'static str,
     pub icon: IconName,
 }
 
-pub const MODES: [Mode; 5] = [
-    Mode {
+pub const MODES: [Choice; 5] = [
+    Choice {
         id: "windows",
         title: "Automatica",
         detail: "Decide il sistema",
         icon: IconName::AppWindow,
     },
-    Mode {
+    Choice {
         id: "silent",
         title: "Silenziosa",
         detail: "Meno rumore",
         icon: IconName::Leaf,
     },
-    Mode {
+    Choice {
         id: "performance",
         title: "Prestazioni",
         detail: "Equilibrata",
         icon: IconName::CircleGauge,
     },
-    Mode {
+    Choice {
         id: "turbo",
         title: "Turbo",
         detail: "Massima potenza",
         icon: IconName::Rocket,
     },
-    Mode {
+    Choice {
         id: "manual",
         title: "Manuale",
         detail: "Curve e limiti tuoi",
@@ -43,12 +45,42 @@ pub const MODES: [Mode; 5] = [
     },
 ];
 
+pub const GPU_MODES: [Choice; 4] = [
+    Choice {
+        id: "eco",
+        title: "Eco",
+        detail: "Solo grafica integrata",
+        icon: IconName::Leaf,
+    },
+    Choice {
+        id: "optimized",
+        title: "Ottimizzata",
+        detail: "Dedicata spenta a riposo",
+        icon: IconName::Moon,
+    },
+    Choice {
+        id: "standard",
+        title: "Standard",
+        detail: "Decide il sistema",
+        icon: IconName::Layers,
+    },
+    Choice {
+        id: "ultimate",
+        title: "Ultimate",
+        detail: "Solo scheda dedicata",
+        icon: IconName::CircuitBoard,
+    },
+];
+
 pub fn gpu_mode(id: &str) -> &'static str {
-    match id {
-        "ultimate" => "Ultimate",
-        "eco" => "Eco",
-        "optimized" => "Ottimizzata",
-        _ => "Standard",
+    let mode = GPU_MODES.iter().find(|mode| mode.id == id);
+    mode.map_or("Standard", |mode| mode.title)
+}
+
+pub fn keyboard_level(level: i32) -> String {
+    match level {
+        0 => "Spenta".into(),
+        level => format!("Livello {level}"),
     }
 }
 
@@ -61,6 +93,9 @@ pub fn battery_status(status: &str) -> SharedString {
         _ => "Stato sconosciuto".into(),
     }
 }
+
+/// Ordine in cui si mostrano gli effetti, dai più comuni.
+pub const AURA_ORDER: [u8; 12] = [0, 1, 2, 3, 6, 4, 5, 8, 11, 7, 10, 12];
 
 pub fn aura_mode(mode: u8) -> &'static str {
     match mode {
@@ -78,6 +113,20 @@ pub fn aura_mode(mode: u8) -> &'static str {
         12 => "Stroboscopio",
         _ => "Personalizzato",
     }
+}
+
+pub fn ppt(limits: Option<PptLimits>) -> String {
+    limits.map_or_else(
+        || "Automatica".into(),
+        |p| format!("{} / {} / {} W", p.spl, p.sppt, p.fppt),
+    )
+}
+
+pub fn nv(limits: Option<NvLimits>) -> String {
+    limits.map_or_else(
+        || "Automatica".into(),
+        |n| format!("{} °C, boost {} W", n.temp_target, n.dynamic_boost),
+    )
 }
 
 /// Numero con virgola decimale e punto per le migliaia.

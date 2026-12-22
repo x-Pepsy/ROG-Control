@@ -1,11 +1,28 @@
+mod battery;
+mod fans;
+mod gpu;
 mod home;
+mod lighting;
+mod performance;
+mod system;
 
+pub use battery::Battery;
+pub use fans::Fans;
+pub use gpu::Gpu;
 pub use home::Home;
+pub use lighting::Lighting;
+pub use performance::Performance;
+pub use system::System;
 
 use gpui_kit::assets::IconName;
-use rog_control::protocol::State;
+use gpui_kit::*;
+use rog_control::protocol::{Command, State};
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+use crate::backend::{Backend, send};
+use crate::text::MODES;
+use crate::ui::strip;
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page {
     Home,
     Performance,
@@ -59,17 +76,43 @@ impl Page {
                 !state.profile.choices.is_empty()
                     || state.limits.ppt_supported
                     || state.gpu.nv_limits_supported
+                    || state.gpu.offsets_supported
+                    || state.gpu.power_limit.is_some()
+                    || state.system.cpu_boost.is_some()
             }
             Page::Fans => !state.fans.is_empty(),
             Page::Gpu => {
                 state.gpu.dgpu_available
                     || state.gpu.mux_available
-                    || state.gpu.offsets_supported
-                    || state.gpu.power_limit.is_some()
+                    || !matches!(state.gpu.nvidia_power.as_str(), "" | "absent")
                     || state.backlight.is_some()
             }
             Page::Aura => state.aura_device.is_some() || state.keyboard.is_some(),
             Page::Battery => state.battery.is_some(),
         }
     }
+}
+
+/// Scelta della modalità operativa.
+fn modes(backend: &Entity<Backend>, state: &State, wide: bool, cx: &App) -> Div {
+    let enabled = !backend.read(cx).busy();
+    let backend = backend.clone();
+    strip(
+        &MODES,
+        &state.operating_mode,
+        enabled,
+        wide,
+        cx,
+        move |mode, _, cx| {
+            let command = Command::SetOperatingMode {
+                mode: mode.id.into(),
+            };
+            send(
+                &backend,
+                command,
+                format!("Modalità {} attiva", mode.title),
+                cx,
+            );
+        },
+    )
 }

@@ -9,6 +9,7 @@ icon_assets!(
     [
         Activity,
         AppWindow,
+        ChartSpline,
         CircleGauge,
         CircuitBoard,
         Fan,
@@ -26,6 +27,12 @@ icon_assets!(
         SlidersVertical,
         Thermometer,
         Volume2,
+        Layers,
+        Mouse,
+        Server,
+        ShieldCheck,
+        Sparkles,
+        Laptop,
         Zap,
     ]
 );

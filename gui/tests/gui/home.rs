@@ -1,6 +1,4 @@
-mod common;
-
-use common::{Daemon, Gui, desktop, laptop};
+use crate::common::{Daemon, Gui, desktop, laptop};
 
 #[test]
 fn laptop_home_reads_and_controls_the_hardware() {
@@ -45,14 +43,7 @@ fn whole_page_with_sliders_and_charts() {
     gui.shot("portatile-intera");
 
     // Il cursore manda un solo comando, al rilascio.
-    let slider = gui.run("find role:slider \"label:Luminosità schermo\"");
-    let bounds = &slider["elements"][0]["bounds"];
-    let at = |fraction: f64| {
-        let x = bounds["x"].as_f64().unwrap() + bounds["width"].as_f64().unwrap() * fraction;
-        let y = bounds["y"].as_f64().unwrap() + bounds["height"].as_f64().unwrap() / 2.;
-        format!("{x:.0} {y:.0}")
-    };
-    gui.run(&format!("drag {} {}", at(0.65), at(0.3)));
+    gui.slide("Luminosità schermo", 0.65, 0.3);
     let sent = daemon.commands();
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert!(sent[0].contains("set_display_brightness"), "{sent:?}");

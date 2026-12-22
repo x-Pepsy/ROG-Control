@@ -209,7 +209,7 @@ pub struct KeyboardState {
     pub max_brightness: u8,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuraState {
     pub mode: u8,
     pub colour1: [u8; 3],

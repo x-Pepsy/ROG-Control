@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gpui_kit::driver::Session;
 use gpui_kit::{HeadlessAppContext, px, size};
-use rog_control_gui::{Assets, Socket};
+use rog_control_gui::{Assets, Desktop, Socket};
 
 #[test]
 #[ignore = "richiede il demone in esecuzione"]
@@ -18,7 +18,14 @@ fn home_shows_the_running_daemon() {
     );
     cx.allow_parking();
     cx.update(rog_control_gui::init);
-    cx.update(|cx| rog_control_gui::open(Socket::default(), size(px(1280.), px(1330.)), cx));
+    cx.update(|cx| {
+        rog_control_gui::open(
+            Socket::default(),
+            Desktop::system(),
+            size(px(1280.), px(1330.)),
+            cx,
+        )
+    });
     cx.run_until_parked();
     let window = cx.update(|cx| cx.windows().last().copied()).unwrap();
     let mut session = Session::new();

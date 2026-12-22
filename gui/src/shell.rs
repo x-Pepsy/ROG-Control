@@ -17,29 +17,34 @@ use gpui_kit::*;
 use rog_control::protocol::State;
 
 use crate::backend::{Backend, Notice};
-use crate::pages::{Home, Page};
+use crate::desktop::{Action, Desktop, Session};
+use crate::pages::{Battery, Fans, Gpu, Home, Lighting, Page, Performance, System};
 use crate::theme::LOGO_FONT;
 use crate::ui::{dot, muted};
 
 pub struct Shell {
     backend: Entity<Backend>,
+    session: Entity<Session>,
     page: Page,
-    home: Entity<Home>,
+    views: Vec<(Page, AnyView)>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl Shell {
-    pub fn new(backend: Entity<Backend>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        backend: Entity<Backend>,
+        desktop: Desktop,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let session = cx.new(|cx| Session::new(desktop, &backend, cx));
         let subscriptions = vec![
             cx.observe(&backend, |_, _, cx| cx.notify()),
-            cx.subscribe_in(&backend, window, |_, _, notice: &Notice, window, cx| {
-                let notification = match &notice.0 {
-                    Ok(text) => Notification::success(text.clone()),
-                    Err(text) => Notification::error(text.clone())
-                        .title("Modifica non applicata")
-                        .autohide(false),
-                };
-                window.push_notification(notification, cx);
+            cx.subscribe_in(&backend, window, |_, _, notice, window, cx| {
+                show(notice, window, cx)
+            }),
+            cx.subscribe_in(&session, window, |_, _, notice, window, cx| {
+                show(notice, window, cx)
             }),
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
@@ -47,9 +52,45 @@ impl Shell {
                     .update(cx, |backend, _| backend.set_window_active(active));
             }),
         ];
+        let views = vec![
+            (
+                Page::Home,
+                cx.new(|cx| Home::new(backend.clone(), window, cx)).into(),
+            ),
+            (
+                Page::Performance,
+                cx.new(|cx| Performance::new(backend.clone(), window, cx))
+                    .into(),
+            ),
+            (
+                Page::Fans,
+                cx.new(|cx| Fans::new(backend.clone(), cx)).into(),
+            ),
+            (
+                Page::Gpu,
+                cx.new(|cx| Gpu::new(backend.clone(), session.clone(), window, cx))
+                    .into(),
+            ),
+            (
+                Page::Battery,
+                cx.new(|cx| Battery::new(backend.clone(), window, cx))
+                    .into(),
+            ),
+            (
+                Page::Aura,
+                cx.new(|cx| Lighting::new(backend.clone(), window, cx))
+                    .into(),
+            ),
+            (
+                Page::System,
+                cx.new(|cx| System::new(backend.clone(), session.clone(), cx))
+                    .into(),
+            ),
+        ];
         Self {
-            home: cx.new(|cx| Home::new(backend.clone(), window, cx)),
+            views,
             backend,
+            session,
             page: Page::Home,
             _subscriptions: subscriptions,
         }
@@ -155,50 +196,43 @@ impl Shell {
                     .child(error),
             )
             .child(
-                div()
+                h_flex()
                     .mt_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(cx.theme().radius)
-                    .bg(cx.theme().muted)
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_sm()
-                    .child("sudo systemctl restart rog-control-daemon"),
-            )
-            .child(
-                Button::new("riprova")
-                    .primary()
-                    .mt_2()
-                    .icon(IconName::RefreshCw)
-                    .label("Riprova")
-                    .on_click(cx.listener(Self::retry)),
+                    .gap_2()
+                    .child(
+                        Button::new("avvia-demone")
+                            .label("Riavvia il demone")
+                            .tooltip("Chiede la password di amministratore")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.session.read(cx).send(Action::RestartDaemon);
+                            })),
+                    )
+                    .child(
+                        Button::new("riprova")
+                            .primary()
+                            .icon(IconName::RefreshCw)
+                            .label("Riprova")
+                            .on_click(cx.listener(Self::retry)),
+                    ),
             )
     }
 
-    fn content(&self, cx: &mut Context<Self>) -> AnyElement {
-        match self.page {
-            Page::Home => self.home.clone().into_any_element(),
-            page => v_flex()
-                .size_full()
-                .min_h(px(420.))
-                .items_center()
-                .justify_center()
-                .gap_3()
-                .child(
-                    Icon::new(page.icon())
-                        .size(px(36.))
-                        .text_color(cx.theme().muted_foreground),
-                )
-                .child(
-                    div()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(page.title()),
-                )
-                .child(muted("Questa pagina è in costruzione.", cx))
-                .into_any_element(),
-        }
+    /// Pagina scelta, o la Home se la macchina non la offre più.
+    fn content(&self, state: &State) -> Option<AnyView> {
+        let page = Some(self.page).filter(|page| page.available(state));
+        let find = |page| self.views.iter().find(|v| v.0 == page).map(|v| v.1.clone());
+        page.and_then(find).or_else(|| find(Page::Home))
     }
+}
+
+fn show(notice: &Notice, window: &mut Window, cx: &mut App) {
+    let notification = match &notice.0 {
+        Ok(text) => Notification::success(text.clone()),
+        Err(text) => Notification::error(text.clone())
+            .title("Modifica non applicata")
+            .autohide(false),
+    };
+    window.push_notification(notification, cx);
 }
 
 impl Render for Shell {
@@ -209,7 +243,7 @@ impl Render for Shell {
         let body = match state {
             None => self.disconnected(error, cx).into_any_element(),
             Some(state) => v_flex()
-                .id("pagina")
+                .id("contenuto")
                 .size_full()
                 .child(
                     v_flex()
@@ -233,7 +267,7 @@ impl Render for Shell {
                                 .title("Riavvio necessario"),
                             )
                         })
-                        .child(self.content(cx)),
+                        .children(self.content(state)),
                 )
                 .overflow_y_scrollbar()
                 .into_any_element(),
@@ -251,6 +285,8 @@ impl Render for Shell {
                     .child(self.sidebar(state, cx))
                     .child(
                         div()
+                            // Ogni pagina ricorda il proprio scorrimento.
+                            .id(self.page.title())
                             .flex_1()
                             .min_w_0()
                             .mr_2()

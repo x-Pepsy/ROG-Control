@@ -22,15 +22,6 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
 
-  legacy-gui:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
-      - run: cargo fmt --check --manifest-path legacy/Cargo.toml
-      - run: cargo clippy --all-targets --locked --manifest-path legacy/Cargo.toml -- -D warnings
-
   gui:
     runs-on: ubuntu-latest
     timeout-minutes: 45
