@@ -1,16 +1,23 @@
 use serde::{Deserialize, Serialize};
 
+/// Versione del protocollo: GUI e demone devono coincidere.
+pub const PROTOCOL_VERSION: u32 = 2;
+/// Gruppo i cui membri possono usare il socket.
+pub const SOCKET_GROUP: &str = "rog-control";
 /// Percorso del socket unix usato dalla GUI per parlare col demone.
 pub const SOCKET_PATH: &str = "/run/rog-control/control.sock";
 /// Percorso del file in cui il demone salva l'ultimo effetto Aura applicato.
 /// L'effetto RGB non è leggibile dal controller, quindi va ricordato lato software.
 pub const AURA_STATE_PATH: &str = "/var/lib/rog-control/aura.json";
-/// Configurazione del demone: modalità operativa, modalità GPU, profili manuali.
+/// Configurazione del demone: solo i valori scelti dall'utente.
 pub const CONFIG_PATH: &str = "/var/lib/rog-control/config.json";
 pub const DAEMON_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
+    /// Assente nelle versioni precedenti alla 2.
+    #[serde(default)]
+    pub version: u32,
     pub id: u64,
     pub command: Command,
 }
@@ -23,24 +30,17 @@ pub enum Command {
     SetKbdBrightness {
         value: u8,
     },
-    /// Applica un effetto Aura globale (la tastiera non supporta le zone).
+    /// Applica un effetto Aura a tutto il dispositivo.
     SetAura {
-        mode: u8,
-        colour1: [u8; 3],
-        colour2: [u8; 3],
-        speed: u8,
-        direction: u8,
+        effect: AuraState,
     },
     SetDisplayBrightness {
-        value: u32,
+        percent: u8,
     },
     SetFanCurve {
         fan: u8,
         points: Vec<CurvePoint>,
         enabled: bool,
-    },
-    SetProfile {
-        profile: String,
     },
     /// Modalità operativa stile Armoury Crate: windows, silent, performance, turbo, manual.
     SetOperatingMode {
@@ -50,32 +50,22 @@ pub enum Command {
     SetGpuMode {
         mode: String,
     },
-    /// Limiti CPU in watt (5 = auto firmware).
+    /// Limiti CPU in watt; `None` = valori automatici del firmware.
     SetPpt {
-        spl: u8,
-        sppt: u8,
-        fppt: u8,
+        limits: Option<PptLimits>,
     },
-    /// Limiti GPU NVIDIA.
+    /// Limiti GPU NVIDIA; `None` = valori automatici del firmware.
     SetNvLimits {
-        temp_target: u8,
-        dynamic_boost: u8,
+        limits: Option<NvLimits>,
     },
-    /// Offset clock NVIDIA in MHz (base/memory).
+    /// Offset clock NVIDIA in MHz.
     SetGpuOffsets {
-        base_clock: i32,
-        memory_clock: i32,
+        offsets: GpuOffsets,
     },
     /// Salva il profilo manuale per la sorgente indicata ("ac" o "battery").
     SaveManualProfile {
         source: String,
-        cpu: Vec<CurvePoint>,
-        gpu: Vec<CurvePoint>,
-        nv_temp_target: u8,
-        nv_dynamic_boost: u8,
-        spl: u8,
-        sppt: u8,
-        fppt: u8,
+        profile: ManualProfile,
     },
     SetManualEnabled {
         enabled: bool,
@@ -88,12 +78,6 @@ pub enum Command {
     },
     SetBootSound {
         value: bool,
-    },
-    SetDgpuDisabled {
-        value: bool,
-    },
-    SetGpuMux {
-        value: u8,
     },
     SetCpuBoost {
         value: bool,
@@ -134,11 +118,13 @@ pub struct State {
     pub cpu: CpuState,
     pub memory: MemoryState,
     pub storage: StorageState,
-    pub keyboard: KeyboardState,
-    pub aura: AuraState,
+    pub ac_online: bool,
+    /// `None` = funzione assente su questa macchina.
+    pub keyboard: Option<KeyboardState>,
+    pub aura: Option<AuraState>,
     pub fans: Vec<FanState>,
     pub profile: ProfileState,
-    pub battery: BatteryState,
+    pub battery: Option<BatteryState>,
     pub gpu: GpuState,
     pub ppt: PptState,
     pub manual: ManualState,
@@ -159,6 +145,8 @@ pub struct ValueRange {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DeviceLimits {
     pub profile: String,
+    /// Limiti CPU noti e scrivibili su questo modello.
+    pub ppt_supported: bool,
     /// "builtin", "config" oppure "generic".
     pub source: String,
     pub ppt_spl: ValueRange,
@@ -210,7 +198,6 @@ pub struct StorageState {
 pub struct KeyboardState {
     pub brightness: u8,
     pub max_brightness: u8,
-    pub has_rgb: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -239,11 +226,39 @@ pub struct FanState {
     pub fan: u8,
     pub label: String,
     pub rpm: u32,
+    /// Accetta una curva personalizzata.
+    pub controllable: bool,
     pub custom: bool,
     pub points: Vec<CurvePoint>,
 }
 
-#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+/// Limiti di potenza CPU in watt: sostenuto, breve durata e picco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PptLimits {
+    pub spl: u8,
+    pub sppt: u8,
+    pub fppt: u8,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NvLimits {
+    pub temp_target: u8,
+    pub dynamic_boost: u8,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GpuOffsets {
+    pub base: i32,
+    pub memory: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FanCurve {
+    pub fan: u8,
+    pub points: Vec<CurvePoint>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CurvePoint {
     pub temp: u8,
     pub pwm: u8,
@@ -257,11 +272,11 @@ pub struct ProfileState {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BatteryState {
-    pub charge_limit: u8,
+    /// `None` = la batteria non ha una soglia regolabile.
+    pub charge_limit: Option<u8>,
     pub capacity: u8,
     pub status: String,
     pub power_now_w: f32,
-    pub ac_online: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -270,14 +285,15 @@ pub struct GpuState {
     pub dgpu_disabled: bool,
     /// 0 = solo dGPU, 1 = Optimus/Hybrid, None = nessun MUX.
     pub mux_mode: Option<u8>,
-    pub panel_overdrive: bool,
-    pub boot_sound: bool,
-    pub charge_mode: u8,
+    pub panel_overdrive: Option<bool>,
+    pub boot_sound: Option<bool>,
     pub pending_reboot: bool,
     pub dgpu_available: bool,
     pub mux_available: bool,
-    pub nv_temp_target: u8,
-    pub nv_dynamic_boost: u8,
+    /// Thermal target e Dynamic Boost regolabili.
+    pub nv_limits_supported: bool,
+    /// Limiti impostati dall'utente; `None` = automatici.
+    pub nv_custom: Option<NvLimits>,
     pub base_clock_offset: i32,
     pub memory_clock_offset: i32,
     pub offsets_supported: bool,
@@ -285,10 +301,8 @@ pub struct GpuState {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct PptState {
-    pub spl: u8,
-    pub sppt: u8,
-    pub fppt: u8,
-    pub auto: bool,
+    /// Limiti impostati dall'utente; `None` = automatici.
+    pub custom: Option<PptLimits>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -299,69 +313,18 @@ pub struct ManualState {
     pub battery: ManualProfile,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Profilo della modalità manuale. Ciò che non è impostato resta al firmware.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ManualProfile {
-    pub cpu: Vec<CurvePoint>,
-    pub gpu: Vec<CurvePoint>,
-    pub nv_temp_target: u8,
-    pub nv_dynamic_boost: u8,
-    pub spl: u8,
-    pub sppt: u8,
-    #[serde(default = "ppt_auto_value")]
-    pub fppt: u8,
-}
-
-fn ppt_auto_value() -> u8 {
-    5
-}
-
-impl Default for ManualProfile {
-    fn default() -> Self {
-        Self {
-            cpu: default_curve(1),
-            gpu: default_curve(2),
-            nv_temp_target: 75,
-            nv_dynamic_boost: 5,
-            spl: 28,
-            sppt: 28,
-            fppt: 28,
-        }
-    }
-}
-
-fn default_curve(fan: u8) -> Vec<CurvePoint> {
-    let base: [(u8, u8); 8] = if fan == 1 {
-        [
-            (40, 0),
-            (50, 30),
-            (60, 50),
-            (70, 80),
-            (78, 120),
-            (84, 160),
-            (90, 200),
-            (96, 255),
-        ]
-    } else {
-        [
-            (40, 0),
-            (50, 40),
-            (60, 60),
-            (70, 90),
-            (78, 130),
-            (84, 170),
-            (90, 210),
-            (96, 255),
-        ]
-    };
-    base.iter()
-        .map(|&(temp, pwm)| CurvePoint { temp, pwm })
-        .collect()
+    pub fans: Vec<FanCurve>,
+    pub ppt: Option<PptLimits>,
+    pub nv: Option<NvLimits>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct BacklightState {
-    pub brightness: u32,
-    pub max_brightness: u32,
+    pub percent: u8,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -4,26 +4,11 @@
 
 use serde::Deserialize;
 
+use crate::hardware::attrs;
 use crate::protocol::{DeviceLimits, ValueRange};
 use crate::sysfs::Sys;
 
-const FW_ATTRS: &str = "/sys/class/firmware-attributes/asus-armoury/attributes";
-const WMI: &str = "/sys/devices/platform/asus-nb-wmi";
 const OVERRIDE: &str = "/etc/rog-control/device.json";
-
-fn fw_num(sys: &Sys, attr: &str, field: &str) -> Option<i32> {
-    sys.read_num(format!("{FW_ATTRS}/{attr}/{field}"))
-}
-
-fn range_from_fw(sys: &Sys, attr: &str) -> Option<ValueRange> {
-    let min = fw_num(sys, attr, "min_value")?;
-    let max = fw_num(sys, attr, "max_value")?;
-    if max >= min && min >= 0 {
-        Some(ValueRange { min, max })
-    } else {
-        None
-    }
-}
 
 fn valid_range(r: ValueRange, max_limit: i32) -> bool {
     r.min >= 0 && r.max >= r.min && r.max <= max_limit
@@ -39,15 +24,16 @@ fn dmi(sys: &Sys) -> (String, String) {
     (product, board)
 }
 
-fn builtin_g713rm() -> DeviceLimits {
+fn builtin_g713rm(sys: &Sys) -> DeviceLimits {
     DeviceLimits {
+        ppt_supported: attrs::PPT_SPL.supported(sys) && attrs::PPT_SPPT.supported(sys),
         profile: "ROG Strix G713RM (G713RM)".to_string(),
         source: "builtin".to_string(),
         // Valori ufficiali Armoury Crate per G713RM.
         ppt_spl: ValueRange { min: 28, max: 90 },
         ppt_sppt: ValueRange { min: 28, max: 100 },
         ppt_fppt: ValueRange { min: 28, max: 125 },
-        fppt_supported: true,
+        fppt_supported: attrs::PPT_FPPT.supported(sys),
         gpu_temp: ValueRange { min: 75, max: 87 },
         gpu_boost: ValueRange { min: 5, max: 25 },
         gpu_base: ValueRange { min: 0, max: 200 },
@@ -55,23 +41,28 @@ fn builtin_g713rm() -> DeviceLimits {
     }
 }
 
+/// Modello sconosciuto: si usano solo gli intervalli dichiarati dal firmware.
+/// Senza di essi i limiti CPU restano disattivati, perché un valore adatto a
+/// un portatile può essere sbagliato per un altro.
 fn generic(sys: &Sys, profile: &str) -> DeviceLimits {
-    let spl = range_from_fw(sys, "ppt_pl1_spl");
-    let sppt = range_from_fw(sys, "ppt_pl2_sppt");
-    let fppt = range_from_fw(sys, "ppt_pl3_fppt");
-    let fppt_supported = fppt.is_some() || sys.exists(format!("{WMI}/ppt_fppt"));
-
+    let (spl, sppt) = (attrs::PPT_SPL.range(sys), attrs::PPT_SPPT.range(sys));
+    let fppt = attrs::PPT_FPPT.range(sys);
+    let none = ValueRange { min: 0, max: 0 };
     DeviceLimits {
         profile: format!("{profile} (profilo generico)"),
         source: "generic".to_string(),
-        // Se il firmware espone i range (asus-armoury) li usiamo, altrimenti
-        // ripieghiamo su limiti prudenti.
-        ppt_spl: spl.unwrap_or(ValueRange { min: 28, max: 90 }),
-        ppt_sppt: sppt.unwrap_or(ValueRange { min: 28, max: 90 }),
-        ppt_fppt: fppt.unwrap_or(ValueRange { min: 28, max: 90 }),
-        fppt_supported,
-        gpu_temp: ValueRange { min: 75, max: 87 },
-        gpu_boost: ValueRange { min: 5, max: 25 },
+        ppt_supported: spl.is_some() && sppt.is_some(),
+        ppt_spl: spl.unwrap_or(none),
+        ppt_sppt: sppt.unwrap_or(none),
+        ppt_fppt: fppt.unwrap_or(none),
+        fppt_supported: fppt.is_some(),
+        // Intervalli imposti dal kernel, uguali per tutti i modelli.
+        gpu_temp: attrs::NV_TEMP
+            .range(sys)
+            .unwrap_or(ValueRange { min: 75, max: 87 }),
+        gpu_boost: attrs::NV_BOOST
+            .range(sys)
+            .unwrap_or(ValueRange { min: 5, max: 25 }),
         gpu_base: ValueRange { min: 0, max: 200 },
         gpu_mem: ValueRange { min: 0, max: 300 },
     }
@@ -96,7 +87,7 @@ struct DeviceOverride {
     gpu_mem: Option<ValueRange>,
 }
 
-fn apply_override(base: DeviceLimits, text: &str) -> Result<DeviceLimits, String> {
+fn apply_override(sys: &Sys, base: DeviceLimits, text: &str) -> Result<DeviceLimits, String> {
     let o: DeviceOverride = serde_json::from_str(text).map_err(|e| e.to_string())?;
     let pick = |name: &str, value: Option<ValueRange>, base: ValueRange, max: i32| match value {
         None => Ok(base),
@@ -106,7 +97,10 @@ fn apply_override(base: DeviceLimits, text: &str) -> Result<DeviceLimits, String
             r.min, r.max
         )),
     };
+    let declares_ppt = o.ppt_spl.is_some() && o.ppt_sppt.is_some();
     Ok(DeviceLimits {
+        ppt_supported: base.ppt_supported
+            || (declares_ppt && attrs::PPT_SPL.supported(sys) && attrs::PPT_SPPT.supported(sys)),
         profile: o
             .profile
             .filter(|p| !p.trim().is_empty())
@@ -116,7 +110,8 @@ fn apply_override(base: DeviceLimits, text: &str) -> Result<DeviceLimits, String
         ppt_spl: pick("ppt_spl", o.ppt_spl, base.ppt_spl, 250)?,
         ppt_sppt: pick("ppt_sppt", o.ppt_sppt, base.ppt_sppt, 250)?,
         ppt_fppt: pick("ppt_fppt", o.ppt_fppt, base.ppt_fppt, 250)?,
-        fppt_supported: o.fppt_supported.unwrap_or(base.fppt_supported),
+        fppt_supported: o.fppt_supported.unwrap_or(base.fppt_supported)
+            && attrs::PPT_FPPT.supported(sys),
         gpu_temp: pick("gpu_temp", o.gpu_temp, base.gpu_temp, 120)?,
         gpu_boost: pick("gpu_boost", o.gpu_boost, base.gpu_boost, 100)?,
         gpu_base: pick("gpu_base", o.gpu_base, base.gpu_base, 1000)?,
@@ -128,7 +123,7 @@ fn detect_model(sys: &Sys) -> DeviceLimits {
     let (product, board) = dmi(sys);
     let joined = format!("{product} {board}").to_uppercase();
     if joined.contains("G713RM") {
-        return builtin_g713rm();
+        return builtin_g713rm(sys);
     }
     let name = if product.is_empty() {
         "ASUS ROG".to_string()
@@ -143,7 +138,7 @@ pub fn detect(sys: &Sys) -> DeviceLimits {
     let Some(text) = sys.read(OVERRIDE) else {
         return base;
     };
-    match apply_override(base.clone(), &text) {
+    match apply_override(sys, base.clone(), &text) {
         Ok(limits) => limits,
         Err(e) => {
             eprintln!("{OVERRIDE} ignorato: {e}");
@@ -185,6 +180,34 @@ mod tests {
         let l = detect(&Sys::new(r.path()));
         assert_eq!((l.ppt_spl.min, l.ppt_spl.max), (30, 60));
         assert_eq!(l.ppt_fppt.max, 125);
+    }
+
+    #[test]
+    fn unknown_model_has_ppt_only_with_known_ranges() {
+        let r = root("ROG Zephyrus");
+        let sys = Sys::new(r.path());
+        for a in ["ppt_pl1_spl", "ppt_pl2_sppt", "ppt_fppt"] {
+            r.put(&format!("{}/{a}", attrs::WMI), "5");
+        }
+        assert!(!detect(&sys).ppt_supported);
+        r.put(OVERRIDE, EXAMPLE);
+        assert!(
+            detect(&sys).ppt_supported,
+            "intervalli dichiarati dall'utente"
+        );
+        r.put(OVERRIDE, "{}");
+        for a in ["ppt_pl1_spl", "ppt_pl2_sppt"] {
+            for (f, v) in [
+                ("current_value", "35"),
+                ("min_value", "15"),
+                ("max_value", "45"),
+            ] {
+                r.put(&format!("{}/{a}/{f}", attrs::FW_ATTRS), v);
+            }
+        }
+        let l = detect(&sys);
+        assert!(l.ppt_supported);
+        assert_eq!((l.ppt_spl.min, l.ppt_spl.max), (15, 45));
     }
 
     #[test]

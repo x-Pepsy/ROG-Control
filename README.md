@@ -52,9 +52,12 @@ ACPI, hidraw), so it works on many ROG/Strix models.
 ```
 
 The GUI does not run as root. The daemon only exposes explicit, validated commands
-(no arbitrary paths), and the socket is accessible to the `plugdev` group with
-`0660` permissions. The daemon also watches AC/battery changes to apply the matching
-manual profile.
+(no arbitrary paths) on a socket restricted to the `rog-control` group.
+
+Inside the daemon a single thread owns the hardware and the configuration: client
+requests, power-source changes, resume from suspend and boot retries are handled
+one at a time, so no request can observe or overwrite a half-applied state.
+Every client gets its own thread with size and time limits.
 
 ## Installation
 
@@ -66,8 +69,13 @@ cd rog-control
 ```
 
 The script builds the project, installs the binaries in `/usr/local/bin`, the
-`rog-control-daemon.service` unit, the desktop entry and the icon, then starts
-the daemon.
+`rog-control-daemon.service` unit, the desktop entry and the icon, creates the
+`rog-control` group, adds your user to it and (re)starts the daemon.
+
+**Log out and back in after the first installation**, otherwise your session does
+not have the new group yet and the GUI cannot reach the daemon.
+
+GUI and daemon must be the same version: run `./install.sh` again to upgrade both.
 
 Start the GUI manually:
 
@@ -79,8 +87,11 @@ rog-control
 
 - The daemon runs as root but does not accept arbitrary paths: every command is
   typed and validated.
-- The socket is `0660 root:plugdev`. If the group does not exist, the daemon warns
-  and falls back to `0666` (single-user environment).
+- The socket is `0660 root:rog-control`. If the group does not exist the daemon
+  refuses to start instead of opening the socket to everyone.
+- Requests are limited to 64 KB, 2 seconds and 16 simultaneous clients.
+- The systemd unit is sandboxed: read-only system, no network, no access to home
+  directories, only the two capabilities it needs.
 - dGPU/mux changes always require confirmation in the GUI and a reboot.
 
 ## Per-model profiles
@@ -116,20 +127,26 @@ Example:
 
 ## Persistence
 
-Every value changed in ROG Control is written to
-`/var/lib/rog-control/config.json` and applied again when the daemon starts:
+The daemon stores **only the values you choose** in
+`/var/lib/rog-control/config.json`; anything you never changed stays under
+firmware control. Saved values are applied again:
 
-- operating mode, platform profile, manual mode and AC/battery profiles;
-- CPU PPT (SPL/SPPT/FPPT) and custom fan curves;
-- NVIDIA thermal target, Dynamic Boost and base/memory clock offsets;
-- charge limit, keyboard brightness, display brightness, CPU Boost,
-  Panel Overdrive and boot sound;
-- GPU mode and Aura effect (Aura has its own state file).
+- when the daemon starts, with retries after 2, 5, 15 and 40 seconds for devices
+  that are not ready yet;
+- after resume from suspend;
+- when switching between AC and battery (manual mode has one profile for each).
 
-At boot the daemon retries the restore after 5, 15 and 40 seconds, because the
-NVIDIA driver and the ASUS WMI/hidraw devices may not be ready immediately.
-The values already present on first run are adopted, so nothing is lost when
-upgrading from an older version.
+If another program changes the ACPI profile (Fn key, desktop power menu), that
+choice is adopted as the active mode and manual limits are released. Changes made
+within 10 seconds of a power-source change or a resume are considered automatic
+and are reverted.
+
+Display and keyboard brightness are not stored: `systemd-backlight` already
+restores them and also knows about changes made with the Fn keys.
+
+Files are written atomically and the previous version is kept as
+`config.json.bak`. A damaged file is set aside as `config.json.corrupt` and the
+backup is used. Configurations from version 1 are converted automatically.
 
 ## Technical notes
 

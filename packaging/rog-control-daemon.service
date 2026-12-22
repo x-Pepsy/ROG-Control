@@ -1,17 +1,42 @@
 [Unit]
-Description=ROG Control hardware daemon (ASUS ROG)
+Description=ROG Control hardware daemon
 Documentation=file:///usr/local/share/doc/rog-control/README.md
-After=multi-user.target
 
 [Service]
 Type=simple
 ExecStart=/usr/local/bin/rog-control-daemon
 Restart=on-failure
 RestartSec=2
+# 78: configurazione errata (manca il gruppo rog-control), inutile riprovare.
+RestartPreventExitStatus=78
+
+UMask=0077
 RuntimeDirectory=rog-control
 RuntimeDirectoryMode=0755
 StateDirectory=rog-control
-StateDirectoryMode=0755
+StateDirectoryMode=0700
+
+# Il demone parla solo su un socket Unix locale e scrive solo su sysfs, sui
+# dispositivi e nella propria directory di stato.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+# CAP_CHOWN: gruppo del socket. CAP_SYS_ADMIN: richiesta da NVML per i clock.
+CapabilityBoundingSet=CAP_CHOWN CAP_SYS_ADMIN
+# Volutamente assenti: ProtectKernelTunables renderebbe /sys di sola lettura;
+# ProtectClock, PrivateDevices e DevicePolicy bloccherebbero hidraw e NVIDIA.
 
 [Install]
 WantedBy=multi-user.target

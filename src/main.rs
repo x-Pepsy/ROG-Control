@@ -48,7 +48,11 @@ fn main() -> eframe::Result {
 fn rpc(command: Command) -> Result<State, String> {
     static NEXT_ID: AtomicU64 = AtomicU64::new(1);
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let request = Request { id, command };
+    let request = Request {
+        version: PROTOCOL_VERSION,
+        id,
+        command,
+    };
 
     let mut stream =
         UnixStream::connect(SOCKET_PATH).map_err(|e| format!("demone non raggiungibile ({e})"))?;
@@ -469,25 +473,33 @@ impl App {
         let Some(state) = self.state.clone() else {
             return;
         };
-        self.aura_mode = state.aura.mode;
-        self.aura_c1 = state.aura.colour1;
-        self.aura_c2 = state.aura.colour2;
-        self.aura_speed = state.aura.speed;
-        self.aura_dir = state.aura.direction;
-        self.kbd_brightness = state.keyboard.brightness;
+        let aura = state.aura.clone().unwrap_or_default();
+        self.aura_mode = aura.mode;
+        self.aura_c1 = aura.colour1;
+        self.aura_c2 = aura.colour2;
+        self.aura_speed = aura.speed;
+        self.aura_dir = aura.direction;
+        self.kbd_brightness = state.keyboard.clone().unwrap_or_default().brightness;
         for (draft, fan) in self.fans.iter_mut().zip(&state.fans) {
             *draft = FanDraft::from_points(&fan.points);
         }
-        self.charge_limit = state.battery.charge_limit;
-        self.ppt_spl = state.ppt.spl.max(state.limits.ppt_spl.min as u8);
-        self.ppt_sppt = state.ppt.sppt.max(state.limits.ppt_sppt.min as u8);
-        self.ppt_fppt = state.ppt.fppt.max(state.limits.ppt_fppt.min as u8);
-        self.nv_temp = state.gpu.nv_temp_target;
-        self.nv_boost = state.gpu.nv_dynamic_boost;
+        self.charge_limit = charge_limit(&state);
+        let limits = &state.limits;
+        let ppt = state.ppt.custom.unwrap_or(PptLimits {
+            spl: limits.ppt_spl.min as u8,
+            sppt: limits.ppt_sppt.min as u8,
+            fppt: limits.ppt_fppt.min as u8,
+        });
+        (self.ppt_spl, self.ppt_sppt, self.ppt_fppt) = (ppt.spl, ppt.sppt, ppt.fppt);
+        let nv = state.gpu.nv_custom.unwrap_or(NvLimits {
+            temp_target: limits.gpu_temp.min as u8,
+            dynamic_boost: limits.gpu_boost.min as u8,
+        });
+        (self.nv_temp, self.nv_boost) = (nv.temp_target, nv.dynamic_boost);
         self.gpu_base = state.gpu.base_clock_offset;
         self.gpu_mem = state.gpu.memory_clock_offset;
         if let Some(bl) = &state.backlight {
-            self.display_brightness = bl.brightness;
+            self.display_brightness = u32::from(bl.percent);
         }
         self.drafts_ready = true;
     }
@@ -563,7 +575,7 @@ impl App {
         state
             .temps
             .iter()
-            .find(|t| t.label.contains("CPU (Tctl)"))
+            .find(|t| t.label == "CPU Tctl")
             .or_else(|| state.temps.iter().find(|t| t.label.starts_with("CPU")))
             .map(|t| t.celsius)
     }
@@ -576,8 +588,7 @@ impl App {
         state
             .temps
             .iter()
-            .find(|t| t.label == "iGPU")
-            .or_else(|| state.temps.iter().find(|t| t.label.contains("iGPU")))
+            .find(|t| t.label.starts_with("GPU AMD"))
             .map(|t| t.celsius)
     }
 
@@ -622,16 +633,12 @@ impl App {
                         if let Some(state) = &self.state {
                             chip(
                                 ui,
-                                if state.battery.ac_online {
+                                if state.ac_online {
                                     "ALIMENTAZIONE"
                                 } else {
                                     "BATTERIA"
                                 },
-                                if state.battery.ac_online {
-                                    GREEN
-                                } else {
-                                    YELLOW
-                                },
+                                if state.ac_online { GREEN } else { YELLOW },
                             );
                             if let Some(t) = self.gpu_temp() {
                                 chip(ui, &format!("GPU {t:.0}°C"), temp_color(t));
@@ -847,6 +854,7 @@ impl App {
     }
 
     fn home_page(&mut self, ui: &mut egui::Ui, state: &State) {
+        let battery = state.battery.clone().unwrap_or_default();
         page_header(
             ui,
             "Dashboard",
@@ -894,16 +902,12 @@ impl App {
                             );
                             chip(
                                 ui,
-                                if state.battery.ac_online {
+                                if state.ac_online {
                                     "RETE ELETTRICA"
                                 } else {
                                     "BATTERIA"
                                 },
-                                if state.battery.ac_online {
-                                    GREEN
-                                } else {
-                                    YELLOW
-                                },
+                                if state.ac_online { GREEN } else { YELLOW },
                             );
                         });
                     });
@@ -1178,13 +1182,9 @@ impl App {
                     ring_gauge(
                         ui,
                         90.0,
-                        state.battery.capacity as f32 / 100.0,
-                        if state.battery.capacity >= 20 {
-                            GREEN
-                        } else {
-                            RED
-                        },
-                        &format!("{}%", state.battery.capacity),
+                        battery.capacity as f32 / 100.0,
+                        if battery.capacity >= 20 { GREEN } else { RED },
+                        &format!("{}%", battery.capacity),
                         "carica",
                     );
                     ui.add_space(4.0);
@@ -1192,18 +1192,18 @@ impl App {
                         metric(
                             ui,
                             "Consumo",
-                            &format!("{:.1}", state.battery.power_now_w),
+                            &format!("{:.1}", battery.power_now_w),
                             "W",
                             TEXT,
                         );
                         ui.add_space(4.0);
                         ui.label(
-                            RichText::new(format!("Limite {}%", state.battery.charge_limit))
+                            RichText::new(format!("Limite {}%", charge_limit(state)))
                                 .size(10.0)
                                 .color(YELLOW),
                         );
                         ui.label(
-                            RichText::new(battery_status_label(&state.battery.status))
+                            RichText::new(battery_status_label(&battery.status))
                                 .size(10.0)
                                 .color(MUTED),
                         );
@@ -1231,6 +1231,7 @@ impl App {
     }
 
     fn keyboard_page(&mut self, ui: &mut egui::Ui, state: &State) {
+        let keyboard = state.keyboard.clone().unwrap_or_default();
         page_header(
             ui,
             "Tastiera",
@@ -1258,14 +1259,14 @@ impl App {
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LIVELLO").size(9.0).color(MUTED));
                         ui.label(
-                            RichText::new(format!("su {}", state.keyboard.max_brightness))
+                            RichText::new(format!("su {}", keyboard.max_brightness))
                                 .size(11.0)
                                 .color(TEXT),
                         );
                     });
                 });
                 ui.add_space(4.0);
-                let max = state.keyboard.max_brightness.max(1);
+                let max = keyboard.max_brightness.max(1);
                 ui.spacing_mut().slider_width = ui.available_width();
                 let resp = ui.add(
                     egui::Slider::new(&mut self.kbd_brightness, 0..=max)
@@ -1375,12 +1376,12 @@ impl App {
                     chip(ui, "EFFETTO GLOBALE", GREEN);
                     chip(
                         ui,
-                        if state.keyboard.has_rgb {
+                        if state.aura.is_some() {
                             "CONTROLLER ONLINE"
                         } else {
                             "CONTROLLER ASSENTE"
                         },
-                        if state.keyboard.has_rgb { GREEN } else { RED },
+                        if state.aura.is_some() { GREEN } else { RED },
                     );
                 });
             });
@@ -1508,11 +1509,13 @@ impl App {
                     let dir = self.aura_dir;
                     self.send_notify(
                         Command::SetAura {
-                            mode,
-                            colour1: c1,
-                            colour2: c2,
-                            speed,
-                            direction: dir,
+                            effect: AuraState {
+                                mode,
+                                colour1: c1,
+                                colour2: c2,
+                                speed,
+                                direction: dir,
+                            },
                         },
                         "Effetto Aura applicato",
                     );
@@ -1529,7 +1532,7 @@ impl App {
                     );
                 });
             });
-            if state.keyboard.brightness == 0 {
+            if keyboard.brightness == 0 {
                 ui.add_space(6.0);
                 ui.label(
                     RichText::new("Il LED è spento: riaccendilo dal cursore della luminosità.")
@@ -1729,7 +1732,7 @@ impl App {
                 ui.horizontal(|ui| {
                     section_title(ui, "Limiti CPU");
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if state.ppt.auto {
+                        if state.ppt.custom.is_none() {
                             chip(ui, "AUTO FIRMWARE", YELLOW);
                         } else {
                             chip(ui, "PERSONALIZZATO", ACCENT);
@@ -1738,7 +1741,7 @@ impl App {
                 });
                 ui.add_space(4.0);
                 ui.label(
-                    RichText::new("SPL sostenuto · SPPT breve durata · FPPT picco. 5 W = auto.")
+                    RichText::new("SPL sostenuto · SPPT breve durata · FPPT picco.")
                         .size(9.5)
                         .color(MUTED),
                 );
@@ -1776,9 +1779,7 @@ impl App {
                     if primary_button(ui, "Applica limiti").clicked() {
                         self.send_notify(
                             Command::SetPpt {
-                                spl: self.ppt_spl,
-                                sppt: self.ppt_sppt,
-                                fppt: self.ppt_fppt,
+                                limits: Some(self.ppt_draft()),
                             },
                             "Limiti CPU applicati",
                         );
@@ -1787,14 +1788,7 @@ impl App {
                         self.ppt_spl = spl.min as u8;
                         self.ppt_sppt = sppt.min as u8;
                         self.ppt_fppt = fppt.min as u8;
-                        self.send_notify(
-                            Command::SetPpt {
-                                spl: 5,
-                                sppt: 5,
-                                fppt: 5,
-                            },
-                            "Limiti CPU in auto",
-                        );
+                        self.send_notify(Command::SetPpt { limits: None }, "Limiti CPU in auto");
                     }
                 });
                 ui.add_space(8.0);
@@ -1902,15 +1896,17 @@ impl App {
                 ui.add_space(12.0);
                 ui.horizontal(|ui| {
                     if primary_button(ui, "Applica limiti GPU").clicked() {
-                        let limits = self.send(Command::SetNvLimits {
-                            temp_target: self.nv_temp,
-                            dynamic_boost: self.nv_boost,
-                        });
+                        let limits = !state.gpu.nv_limits_supported
+                            || self.send(Command::SetNvLimits {
+                                limits: Some(self.nv_draft()),
+                            });
                         let ok = limits
                             && (!state.gpu.offsets_supported
                                 || self.send(Command::SetGpuOffsets {
-                                    base_clock: self.gpu_base,
-                                    memory_clock: self.gpu_mem,
+                                    offsets: GpuOffsets {
+                                        base: self.gpu_base,
+                                        memory: self.gpu_mem,
+                                    },
                                 }));
                         if ok {
                             self.notify("Limiti GPU applicati");
@@ -1920,9 +1916,8 @@ impl App {
                 ui.add_space(8.0);
                 ui.label(
                     RichText::new(format!(
-                        "Attuali · {} °C · {} W · offset {:+}/{:+} MHz",
-                        state.gpu.nv_temp_target,
-                        state.gpu.nv_dynamic_boost,
+                        "Attuali · {} · offset {:+}/{:+} MHz",
+                        nv_text(state.gpu.nv_custom),
                         state.gpu.base_clock_offset,
                         state.gpu.memory_clock_offset
                     ))
@@ -2008,18 +2003,12 @@ impl App {
                                 }
                             });
                             ui.add_space(2.0);
+                            ui.label(RichText::new(ppt_text(profile.ppt)).size(10.0).color(TEXT));
                             ui.label(
                                 RichText::new(format!(
-                                    "SPL {} W · SPPT {} W · FPPT {} W",
-                                    profile.spl, profile.sppt, profile.fppt
-                                ))
-                                .size(10.0)
-                                .color(TEXT),
-                            );
-                            ui.label(
-                                RichText::new(format!(
-                                    "GPU {} °C / {} W · curve 8 punti",
-                                    profile.nv_temp_target, profile.nv_dynamic_boost
+                                    "GPU {} · {} curve",
+                                    nv_text(profile.nv),
+                                    profile.fans.len()
                                 ))
                                 .size(10.0)
                                 .color(MUTED),
@@ -2055,6 +2044,32 @@ impl App {
         });
     }
 
+    fn ppt_draft(&self) -> PptLimits {
+        PptLimits {
+            spl: self.ppt_spl,
+            sppt: self.ppt_sppt,
+            fppt: self.ppt_fppt,
+        }
+    }
+
+    fn nv_draft(&self) -> NvLimits {
+        NvLimits {
+            temp_target: self.nv_temp,
+            dynamic_boost: self.nv_boost,
+        }
+    }
+
+    fn manual_curves(&self) -> Vec<FanCurve> {
+        let fans = self.state.iter().flat_map(|s| &s.fans);
+        fans.zip(&self.fans)
+            .filter(|(fan, _)| fan.controllable)
+            .map(|(fan, draft)| FanCurve {
+                fan: fan.fan,
+                points: draft.points(),
+            })
+            .collect()
+    }
+
     fn save_manual(&mut self, source: &str) {
         for draft in &self.fans {
             if let Err(e) = draft.validate() {
@@ -2066,16 +2081,15 @@ impl App {
                 return;
             }
         }
+        let supported = |f: fn(&State) -> bool| self.state.as_ref().is_some_and(f);
         self.send_notify(
             Command::SaveManualProfile {
                 source: source.to_string(),
-                cpu: self.fans[0].points(),
-                gpu: self.fans[1].points(),
-                nv_temp_target: self.nv_temp,
-                nv_dynamic_boost: self.nv_boost,
-                spl: self.ppt_spl,
-                sppt: self.ppt_sppt,
-                fppt: self.ppt_fppt,
+                profile: ManualProfile {
+                    fans: self.manual_curves(),
+                    ppt: supported(|s| s.limits.ppt_supported).then(|| self.ppt_draft()),
+                    nv: supported(|s| s.gpu.nv_limits_supported).then(|| self.nv_draft()),
+                },
             },
             if source == "ac" {
                 "Profilo manuale AC salvato"
@@ -2086,6 +2100,7 @@ impl App {
     }
 
     fn battery_page(&mut self, ui: &mut egui::Ui, state: &State) {
+        let battery = state.battery.clone().unwrap_or_default();
         page_header(
             ui,
             "Batteria",
@@ -2102,35 +2117,27 @@ impl App {
                     ring_gauge(
                         ui,
                         112.0,
-                        state.battery.capacity as f32 / 100.0,
-                        if state.battery.capacity >= 20 {
-                            GREEN
-                        } else {
-                            RED
-                        },
-                        &format!("{}%", state.battery.capacity),
+                        battery.capacity as f32 / 100.0,
+                        if battery.capacity >= 20 { GREEN } else { RED },
+                        &format!("{}%", battery.capacity),
                         "capacità",
                     );
                     ui.add_space(6.0);
                     ui.vertical(|ui| {
                         ui.label(
-                            RichText::new(battery_status_label(&state.battery.status))
+                            RichText::new(battery_status_label(&battery.status))
                                 .size(11.0)
                                 .color(TEXT),
                         );
                         ui.add_space(2.0);
                         chip(
                             ui,
-                            if state.battery.ac_online {
+                            if state.ac_online {
                                 "RETE ELETTRICA"
                             } else {
                                 "A BATTERIA"
                             },
-                            if state.battery.ac_online {
-                                GREEN
-                            } else {
-                                YELLOW
-                            },
+                            if state.ac_online { GREEN } else { YELLOW },
                         );
                     });
                 });
@@ -2143,7 +2150,7 @@ impl App {
                 metric(
                     ui,
                     "Potenza assorbita",
-                    &format!("{:.1}", state.battery.power_now_w),
+                    &format!("{:.1}", battery.power_now_w),
                     "W",
                     TEXT,
                 );
@@ -2152,17 +2159,17 @@ impl App {
                     .num_columns(2)
                     .spacing([18.0, 6.0])
                     .show(ui, |ui| {
-                        row(ui, "Stato", &battery_status_label(&state.battery.status));
+                        row(ui, "Stato", &battery_status_label(&battery.status));
                         row(
                             ui,
                             "Sorgente",
-                            if state.battery.ac_online {
+                            if state.ac_online {
                                 "rete elettrica"
                             } else {
                                 "batteria"
                             },
                         );
-                        row(ui, "Limite", &format!("{}%", state.battery.charge_limit));
+                        row(ui, "Limite", &format!("{}%", charge_limit(state)));
                     });
             });
         });
@@ -2232,7 +2239,7 @@ impl App {
             ui.add_space(12.0);
             ui.horizontal(|ui| {
                 for v in [60u8, 80, 90, 100] {
-                    let selected = state.battery.charge_limit == v;
+                    let selected = charge_limit(state) == v;
                     let response = ui.add_sized(
                         [72.0, 36.0],
                         egui::Button::new(
@@ -2368,7 +2375,7 @@ impl App {
                 });
             });
             ui.add_space(10.0);
-            if let Some(bl) = &state.backlight {
+            if state.backlight.is_some() {
                 ui.horizontal(|ui| {
                     ui.label(
                         RichText::new(format!("{}", self.display_brightness))
@@ -2377,22 +2384,17 @@ impl App {
                     );
                     ui.vertical(|ui| {
                         ui.label(RichText::new("LUMINOSITÀ").size(8.5).color(MUTED));
-                        ui.label(
-                            RichText::new(format!("max {}", bl.max_brightness))
-                                .size(10.0)
-                                .color(TEXT),
-                        );
+                        ui.label(RichText::new("max 100".to_string()).size(10.0).color(TEXT));
                     });
                 });
                 ui.add_space(4.0);
                 ui.spacing_mut().slider_width = ui.available_width().max(110.0);
                 let resp = ui.add(
-                    egui::Slider::new(&mut self.display_brightness, 0..=bl.max_brightness)
-                        .show_value(false),
+                    egui::Slider::new(&mut self.display_brightness, 1..=100).show_value(false),
                 );
                 if resp.drag_stopped() || (resp.changed() && !resp.dragged()) {
                     let _ = self.send(Command::SetDisplayBrightness {
-                        value: self.display_brightness,
+                        percent: self.display_brightness as u8,
                     });
                 }
             } else {
@@ -2528,7 +2530,7 @@ impl App {
                     }
                     hr(ui);
                 }
-                let mut sound = state.gpu.boot_sound;
+                let mut sound = state.gpu.boot_sound.unwrap_or(false);
                 if toggle_row(
                     ui,
                     "Suono di avvio ASUS",
@@ -2538,7 +2540,7 @@ impl App {
                     let _ = self.send(Command::SetBootSound { value: sound });
                 }
                 hr(ui);
-                let mut od = state.gpu.panel_overdrive;
+                let mut od = state.gpu.panel_overdrive.unwrap_or(false);
                 if toggle_row(
                     ui,
                     "Panel Overdrive",
@@ -2617,7 +2619,7 @@ impl App {
                         win_key_enabled: self.win_key_enabled,
                     });
                     if enabled {
-                        self.apply_screen_policy(state.battery.ac_online);
+                        self.apply_screen_policy(state.ac_online);
                     }
                     self.notify(if enabled {
                         "Risparmio schermo attivo"
@@ -2773,7 +2775,7 @@ impl eframe::App for App {
         if self.last_poll.elapsed() >= Duration::from_secs(2) {
             self.refresh();
             self.last_poll = Instant::now();
-            let ac = self.state.as_ref().map(|s| s.battery.ac_online);
+            let ac = self.state.as_ref().map(|s| s.ac_online);
             if let Some(ac) = ac {
                 if self.last_ac != Some(ac) {
                     self.last_ac = Some(ac);
@@ -2823,6 +2825,25 @@ impl eframe::App for App {
         self.toast(&ctx);
         self.confirm_modal(&ctx);
     }
+}
+
+fn charge_limit(state: &State) -> u8 {
+    let battery = state.battery.as_ref();
+    battery.and_then(|b| b.charge_limit).unwrap_or(100)
+}
+
+fn ppt_text(ppt: Option<PptLimits>) -> String {
+    ppt.map_or_else(
+        || "Limiti CPU automatici".to_string(),
+        |p| format!("SPL {} W · SPPT {} W · FPPT {} W", p.spl, p.sppt, p.fppt),
+    )
+}
+
+fn nv_text(nv: Option<NvLimits>) -> String {
+    nv.map_or_else(
+        || "auto".to_string(),
+        |n| format!("{} °C / {} W", n.temp_target, n.dynamic_boost),
+    )
 }
 
 fn configure_style(ctx: &egui::Context) {

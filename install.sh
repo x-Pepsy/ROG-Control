@@ -4,9 +4,12 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
+GROUP="rog-control"
 SUDO=""
+TARGET_USER="${SUDO_USER:-}"
 if [[ $EUID -ne 0 ]]; then
     SUDO="sudo"
+    TARGET_USER="$(id -un)"
 fi
 
 echo "==> Compilazione release"
@@ -15,6 +18,18 @@ cargo build --release --locked
 echo "==> Installazione binari in /usr/local/bin"
 $SUDO install -Dm755 target/release/rog-control /usr/local/bin/rog-control
 $SUDO install -Dm755 target/release/rog-control-daemon /usr/local/bin/rog-control-daemon
+
+echo "==> Gruppo $GROUP"
+$SUDO install -Dm644 packaging/rog-control.sysusers /usr/local/lib/sysusers.d/rog-control.conf
+if ! getent group "$GROUP" >/dev/null; then
+    $SUDO groupadd --system "$GROUP"
+fi
+NEEDS_LOGIN=0
+if [[ -n "$TARGET_USER" && "$TARGET_USER" != "root" ]] \
+    && ! id -nG "$TARGET_USER" | tr ' ' '\n' | grep -qx "$GROUP"; then
+    $SUDO usermod -aG "$GROUP" "$TARGET_USER"
+    NEEDS_LOGIN=1
+fi
 
 echo "==> Installazione unit systemd"
 $SUDO install -Dm644 packaging/rog-control-daemon.service /etc/systemd/system/rog-control-daemon.service
@@ -39,4 +54,8 @@ $SUDO systemctl restart rog-control-daemon.service
 $SUDO systemctl --no-pager --lines=0 status rog-control-daemon.service || true
 
 echo
+if [[ $NEEDS_LOGIN -eq 1 ]]; then
+    echo "L'utente $TARGET_USER è stato aggiunto al gruppo $GROUP:"
+    echo "esci e rientra nella sessione (o riavvia) prima di aprire ROG Control."
+fi
 echo "Fatto. Avvia 'ROG Control' dal menu applicazioni oppure esegui: rog-control"

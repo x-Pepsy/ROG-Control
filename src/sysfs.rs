@@ -8,6 +8,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use crate::error::{HwError, HwResult};
+
 #[derive(Clone)]
 pub struct Sys {
     root: PathBuf,
@@ -75,6 +77,15 @@ impl Sys {
         let mut out: Vec<PathBuf> = entries.flatten().map(|e| dir.join(e.file_name())).collect();
         out.sort();
         out
+    }
+
+    /// Come `write`, con un errore che distingue le funzioni assenti.
+    pub fn set(&self, path: impl AsRef<Path>, value: &str) -> HwResult<()> {
+        let path = path.as_ref();
+        self.write(path, value).map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => HwError::unsupported(path.display().to_string()),
+            _ => HwError::io(path, e),
+        })
     }
 
     /// Scrive un attributo esistente. Non crea mai file nuovi.
